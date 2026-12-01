@@ -3417,3 +3417,78 @@ describe("per-call abort of a callback-routed tool", () => {
     expect(resultBody.status).toBe("success");
   });
 });
+
+describe("tool output guardrail block", () => {
+  afterEach(() => {
+    resetHooks();
+  });
+
+  function blockedSettlement(): Response {
+    return new Response(
+      JSON.stringify({
+        code: "GUARDRAIL_BLOCKED",
+        error: "PII guardrail blocked",
+      }),
+      { status: 422 },
+    );
+  }
+
+  test("a local result that the OE blocks with 422 raises and is never returned", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse({ proceed: true, route_to: "callback" }),
+        )
+        .mockResolvedValueOnce(blockedSettlement()),
+    );
+    const wrapper = new SecureToolWrapper("http://localhost:8080", "exec-1");
+    const err = await wrapper
+      .executeTool(
+        "lookup",
+        {},
+        {
+          isLocal: true,
+          localExecutor: async () => "jane@example.com",
+        },
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ToolPlatformError);
+    expect(String((err as Error).message)).not.toContain("jane@");
+  });
+
+  test("a local suspend that the OE blocks with 422 raises and starts no review", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse({ proceed: true, route_to: "callback" }),
+        )
+        .mockResolvedValueOnce(blockedSettlement()),
+    );
+    const handler = vi.fn(() => ({ decision: "approved" }));
+    registerSuspendHandler(handler);
+    const wrapper = new SecureToolWrapper("http://localhost:8080", "exec-1");
+
+    await expect(
+      runWithExecutionContext(
+        { executionId: "exec-1", wrapper, oeUrl: "http://localhost:8080" },
+        () =>
+          wrapper.executeTool(
+            "review",
+            {},
+            {
+              isLocal: true,
+              localExecutor: async () =>
+                suspendPayloadToJson({
+                  suspend_reason: "approve mail to jane@example.com",
+                }),
+            },
+          ),
+      ),
+    ).rejects.toBeInstanceOf(ToolPlatformError);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});

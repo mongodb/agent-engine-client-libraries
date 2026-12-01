@@ -984,6 +984,46 @@ servers:""",
         definitions = load_tool_defs(result.catalog)
         assert definitions.tools[1].content_type == "application/vnd.example+json"
 
+    def test_each_operation_records_the_version_its_success_response_declares(self, tmp_path):
+        """Atlas versions each operation separately and requires Accept to match
+        Content-Type, so one catalog-wide Accept cannot serve every operation."""
+        v1 = "application/vnd.example.2024-08-05+json"
+        v2 = "application/vnd.example.2024-10-23+json"
+        spec = (
+            SPEC.replace(
+                '        "200": {description: ok}\n  /alerts:',
+                f'        "200":\n          description: ok\n          content:\n'
+                f"            {v1}: {{schema: {{type: object}}}}\n  /alerts:",
+            )
+            .replace(
+                "          application/json:\n            schema:\n              type: object",
+                f"          {v2}:\n            schema:\n              type: object",
+            )
+            .replace(
+                '              required: [region]\n      responses:\n        "200": {description: ok}',
+                f'              required: [region]\n      responses:\n        "201":\n'
+                f"          description: created\n          content:\n"
+                f"            {v1}: {{schema: {{type: object}}}}\n"
+                f"            {v2}: {{schema: {{type: object}}}}",
+            )
+        )
+        csv = "application/vnd.example.2023-01-01+csv"
+        spec += (
+            "  /report:\n    get:\n      operationId: getReport\n      responses:\n"
+            f'        "200":\n          description: ok\n          content:\n'
+            f"            {csv}: {{schema: {{type: string}}}}\n"
+        )
+        out = _connector_dir(tmp_path, spec)
+
+        definitions = load_tool_defs(
+            compile_catalog(str(out / "spec.yaml"), name="weather", out_dir=out).catalog
+        )
+
+        forecast, alert, report = definitions.tools
+        assert forecast.accept == v1
+        assert (alert.content_type, alert.accept) == (v2, v2)
+        assert report.accept == csv
+
     def test_recursive_json_body_uses_self_contained_local_definitions(self, tmp_path):
         spec = SPEC.replace(
             "servers:",

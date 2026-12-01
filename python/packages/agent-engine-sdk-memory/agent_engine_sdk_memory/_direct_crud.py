@@ -24,7 +24,11 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_engine_sdk_memory._transport import _HttpTransport
-from agent_engine_sdk_memory._wire import custom_retrieve_body, custom_save_body
+from agent_engine_sdk_memory._wire import (
+    custom_retrieve_body,
+    custom_save_body,
+    quote_path_segment,
+)
 from agent_engine_sdk_memory.errors import MemoryNotSupportedError
 from agent_engine_sdk_memory.models import (
     CreateEpisodicResult,
@@ -123,6 +127,62 @@ class _EmptyTenancyCrudClient:
             return None
         entries = self._t.json_object(resp, "get semantic").get("entries", [])
         return entries[0] if entries else None
+
+    def get_semantic_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        params: dict[str, Any] = dict(_EMPTY_TENANCY)
+        for key, value in {
+            "user_id": user_id,
+            "visibility": visibility,
+            "limit": limit,
+            "cursor": cursor,
+        }.items():
+            if value is not None:
+                params[key] = value
+        response = self._t.get_optional(
+            f"{self._base}{_SEMANTIC_SUFFIX}/{quote_path_segment(memory_id)}/history",
+            params,
+        )
+        return (
+            None
+            if response is None
+            else self._t.json_object(response, "get semantic history")
+        )
+
+    def get_procedural_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        params: dict[str, Any] = dict(_EMPTY_TENANCY)
+        for key, value in {
+            "user_id": user_id,
+            "visibility": visibility,
+            "limit": limit,
+            "cursor": cursor,
+        }.items():
+            if value is not None:
+                params[key] = value
+        response = self._t.get_optional(
+            f"{self._base}{_PROCEDURAL_SUFFIX}/{quote_path_segment(memory_id)}/history",
+            params,
+        )
+        return (
+            None
+            if response is None
+            else self._t.json_object(response, "get procedural history")
+        )
 
     # =========================================================================
     # Episodic

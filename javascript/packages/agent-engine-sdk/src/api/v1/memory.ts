@@ -48,6 +48,23 @@ export type BulkCreateSemanticResult = z.infer<
   typeof BulkCreateSemanticResultSchema
 >;
 
+export const SemanticHistoryPageSchema = z.looseObject({
+  entries: z.array(
+    z.looseObject({
+      id: z.string(),
+      memory_lineage_id: z.string(),
+      version: z.number().int(),
+      is_latest: z.boolean(),
+    }),
+  ),
+  count: z.number().int().nonnegative(),
+  next_cursor: z.string().nullable(),
+});
+export type SemanticHistoryPage = z.infer<typeof SemanticHistoryPageSchema>;
+
+export const ProceduralHistoryPageSchema = SemanticHistoryPageSchema;
+export type ProceduralHistoryPage = z.infer<typeof ProceduralHistoryPageSchema>;
+
 export const CreateEpisodicResultSchema = z.looseObject({
   id: z.string(),
   title: z.string(),

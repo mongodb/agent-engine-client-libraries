@@ -20,10 +20,10 @@ npm install @mongodb-js/agent-engine-sdk-memory
 | Type | Write | Read |
 |---|---|---|
 | Conversation turns (STM) | `recordTurn` | (feeds `buildContext`) |
-| Semantic (facts) | `saveSemantic` | `searchSemantic`, `getSemantic` |
+| Semantic (facts) | `saveSemantic` | `searchSemantic`, `getSemantic`, `getSemanticHistory` |
 | Episodic (conversations) | `saveEpisode` | `searchEpisodes`, `listEpisodes` |
 | Taxonomic (knowledge base) | `saveTaxonomic` | `searchTaxonomic`, `getTaxonomicTerm`, `listDomains` |
-| Procedural (how-tos) | `saveProcedure` | `discoverProcedures`, `getProcedure` |
+| Procedural (how-tos) | `saveProcedure` | `discoverProcedures`, `getProcedure`, `getProceduralHistory` |
 | Custom types (declared per project) | `save` | `retrieve` |
 | Unified | — | `buildContext`, `search` |
 
@@ -89,6 +89,13 @@ retained versions within the same `topK` limit and authorized scope. Results
 keep lineage IDs plus version numbers and current-version flags in metadata.
 Historical search ranks matching versions and can return several versions from
 one lineage.
+
+Use `memory.getSemanticHistory({ memoryId })` or
+`memory.getProceduralHistory({ memoryId })` to read retained predecessors of a
+current memory. Each page has `entries` plus `count` and `next_cursor`. Continue
+with the same memory ID and filters plus the returned cursor. Entries keep their
+lineage ID, version number and current-version flag. A missing or inaccessible
+reference returns `null`.
 
 ### Context token budget
 

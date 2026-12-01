@@ -20,6 +20,8 @@
     * [save\_custom](#agent_engine_runner_shared.runtime.TenantRuntime.save_custom)
     * [retrieve\_custom](#agent_engine_runner_shared.runtime.TenantRuntime.retrieve_custom)
     * [get\_semantic](#agent_engine_runner_shared.runtime.TenantRuntime.get_semantic)
+    * [get\_semantic\_history](#agent_engine_runner_shared.runtime.TenantRuntime.get_semantic_history)
+    * [get\_procedural\_history](#agent_engine_runner_shared.runtime.TenantRuntime.get_procedural_history)
     * [create\_taxonomic](#agent_engine_runner_shared.runtime.TenantRuntime.create_taxonomic)
     * [search\_taxonomic](#agent_engine_runner_shared.runtime.TenantRuntime.search_taxonomic)
     * [get\_taxonomic\_term](#agent_engine_runner_shared.runtime.TenantRuntime.get_taxonomic_term)
@@ -683,6 +685,36 @@ Get a specific semantic memory by label.
 **Returns**:
 
   Dict with memory details, or None if not found
+
+<a id="agent_engine_runner_shared.runtime.TenantRuntime.get_semantic_history"></a>
+
+#### get\_semantic\_history
+
+```python
+def get_semantic_history(memory_id: str,
+                         *,
+                         user_id: str | None = None,
+                         visibility: str | None = None,
+                         limit: int | None = None,
+                         cursor: str | None = None) -> dict[str, Any] | None
+```
+
+Read predecessors through the existing scoped memory client.
+
+<a id="agent_engine_runner_shared.runtime.TenantRuntime.get_procedural_history"></a>
+
+#### get\_procedural\_history
+
+```python
+def get_procedural_history(memory_id: str,
+                           *,
+                           user_id: str | None = None,
+                           visibility: str | None = None,
+                           limit: int | None = None,
+                           cursor: str | None = None) -> dict[str, Any] | None
+```
+
+Read predecessors through the existing scoped memory client.
 
 <a id="agent_engine_runner_shared.runtime.TenantRuntime.create_taxonomic"></a>
 

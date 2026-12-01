@@ -51,6 +51,8 @@ import {
   type CustomMemoryRetrieveResult,
   type CustomMemorySaveResult,
   type MemoryChunk,
+  type SemanticHistoryPage,
+  type ProceduralHistoryPage,
   type WriteTurnResult,
 } from "../models.js";
 import type {
@@ -155,16 +157,31 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
         !Array.isArray(parsed)
       ) {
         const body = parsed as Record<string, unknown>;
-        code = (body.code as string) || null;
-        // `detail` is FastAPI's convention and is what the memory server
-        // returns; without it a structured message surfaces as raw JSON. Only
-        // strings qualify — FastAPI validation errors put a list there.
-        const detail =
-          typeof body.detail === "string" ? body.detail : undefined;
+        // The gateway puts `code` at the top level. A direct memory-server
+        // HTTPException nests it under `detail` (`{"detail": {"code": ...}}`).
+        // A string `detail` is FastAPI's message; a list there is a validation
+        // error and stays raw JSON.
+        const detail = body.detail;
+        const nested =
+          detail !== null &&
+          typeof detail === "object" &&
+          !Array.isArray(detail)
+            ? (detail as Record<string, unknown>)
+            : undefined;
+        const rawCode = body.code ?? nested?.code;
+        code = typeof rawCode === "string" && rawCode ? rawCode : null;
+        const detailMessage = typeof detail === "string" ? detail : undefined;
+        const nestedMessage =
+          typeof nested?.message === "string"
+            ? nested.message
+            : typeof nested?.error === "string"
+              ? nested.error
+              : undefined;
         message =
-          (body.error as string) ||
-          (body.message as string) ||
-          detail ||
+          (typeof body.error === "string" ? body.error : undefined) ||
+          (typeof body.message === "string" ? body.message : undefined) ||
+          nestedMessage ||
+          detailMessage ||
           responseText;
       }
     } catch {
@@ -369,6 +386,34 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
         label: args.label,
         userId: args.userId,
         visibility: args.visibility,
+      });
+    } catch (e) {
+      throw this.mapError(e, false);
+    }
+  }
+
+  async getSemanticHistory(
+    args: Parameters<MemoryCrudClient["getSemanticHistory"]>[0],
+  ): Promise<SemanticHistoryPage | null> {
+    try {
+      return await this.retry.getSemanticHistory({
+        orgId: EMPTY_ORG,
+        projectId: EMPTY_PROJECT,
+        ...args,
+      });
+    } catch (e) {
+      throw this.mapError(e, false);
+    }
+  }
+
+  async getProceduralHistory(
+    args: Parameters<MemoryCrudClient["getProceduralHistory"]>[0],
+  ): Promise<ProceduralHistoryPage | null> {
+    try {
+      return await this.retry.getProceduralHistory({
+        orgId: EMPTY_ORG,
+        projectId: EMPTY_PROJECT,
+        ...args,
       });
     } catch (e) {
       throw this.mapError(e, false);

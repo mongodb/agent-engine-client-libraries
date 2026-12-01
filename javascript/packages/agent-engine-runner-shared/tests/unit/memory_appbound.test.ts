@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MemoryNotSupportedError } from "@mongodb-js/agent-engine-sdk-memory";
+import {
+  Memory,
+  MemoryNotSupportedError,
+} from "@mongodb-js/agent-engine-sdk-memory";
 
 import {
   AppBoundCrudClient,
@@ -234,5 +237,93 @@ describe("AppBoundCrudClient", () => {
       "http://oe.test/api/v1/memory/types/tickets/retrieve",
     );
     expect(calls[0].body).toEqual({ query: "q", top_k: 10 });
+  });
+});
+
+describe("app-bound semantic history", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("uses current execution identity through the public facade", async () => {
+    const page = {
+      entries: [
+        {
+          id: "old",
+          memory_lineage_id: "lineage",
+          version: 1,
+          is_latest: false,
+        },
+      ],
+      count: 1,
+      next_cursor: "next",
+    };
+    const { calls } = stubFetch(page);
+    await withContext(
+      {
+        oeUrl: "http://oe.test",
+        executionId: "execution",
+        userId: "ambient-user",
+      },
+      async () => {
+        const memory = new Memory({
+          runtime: new AppBoundRuntime(),
+          client: new AppBoundCrudClient(),
+        });
+        expect(
+          await memory.getSemanticHistory({
+            memoryId: "latest",
+            limit: 2,
+            cursor: "opaque+cursor=",
+          }),
+        ).toEqual(page);
+      },
+    );
+    const url = new URL(calls[0].url);
+    expect(url.pathname).toBe("/api/v1/memory/semantic/latest/history");
+    expect(url.searchParams.get("user_id")).toBe("ambient-user");
+    expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
+    expect(calls[0].headers["X-Agent-Engine-Execution-Id"]).toBe("execution");
+  });
+});
+
+describe("app-bound procedural history", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("uses current execution identity through the public facade", async () => {
+    const page = {
+      entries: [
+        {
+          id: "old",
+          memory_lineage_id: "lineage",
+          version: 1,
+          is_latest: false,
+        },
+      ],
+      count: 1,
+      next_cursor: "next",
+    };
+    const { calls } = stubFetch(page);
+    await withContext(
+      {
+        oeUrl: "http://oe.test",
+        executionId: "execution",
+        userId: "ambient-user",
+      },
+      async () => {
+        const memory = new Memory({
+          runtime: new AppBoundRuntime(),
+          client: new AppBoundCrudClient(),
+        });
+        expect(
+          await memory.getProceduralHistory({
+            memoryId: "latest",
+            limit: 2,
+            cursor: "opaque+cursor=",
+          }),
+        ).toEqual(page);
+      },
+    );
+    const url = new URL(calls[0].url);
+    expect(url.pathname).toBe("/api/v1/memory/procedural/latest/history");
+    expect(url.searchParams.get("user_id")).toBe("ambient-user");
+    expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
+    expect(calls[0].headers["X-Agent-Engine-Execution-Id"]).toBe("execution");
   });
 });

@@ -260,6 +260,205 @@ describe("SemanticMemory", () => {
     },
   );
 
+  it("getSemanticHistory preserves version metadata and continuation filters", async () => {
+    const page = {
+      entries: [
+        {
+          id: "old",
+          memory_lineage_id: "lineage",
+          version: 1,
+          is_latest: false,
+          previous_version_id: "earlier",
+          content: "prior fact",
+        },
+      ],
+      count: 1,
+      next_cursor: "next",
+    };
+    fetchMock.mockResolvedValueOnce(mockJsonResponse(page));
+    const client = new MemoryClient("http://localhost:8081");
+    const result = await client.getSemanticHistory({
+      orgId: "org1",
+      projectId: "proj1",
+      memoryId: "latest?foreign",
+      userId: "user1",
+      visibility: "private",
+      limit: 2,
+      cursor: "opaque+cursor=",
+    });
+    const url = new URL(getCallUrl(fetchMock.mock.calls[0]));
+    expect(url.pathname).toBe(
+      "/api/v1/memory/semantic/latest%3Fforeign/history",
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      org_id: "org1",
+      project_id: "proj1",
+      user_id: "user1",
+      visibility: "private",
+      limit: "2",
+      cursor: "opaque+cursor=",
+    });
+    expect(result).toEqual(page);
+  });
+
+  it("getSemanticHistory returns null for an inaccessible reference", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ detail: "Semantic memory not found" }, 404),
+    );
+    const client = new MemoryClient("http://localhost:8081");
+    expect(
+      await client.getSemanticHistory({
+        orgId: "org1",
+        projectId: "proj1",
+        memoryId: "missing",
+      }),
+    ).toBeNull();
+  });
+
+  it("getSemanticHistory surfaces a router 404 instead of returning null", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ detail: "Not Found" }, 404),
+    );
+    const client = new MemoryClient("http://localhost:8081");
+    await expect(
+      client.getSemanticHistory({
+        orgId: "org1",
+        projectId: "proj1",
+        memoryId: "latest",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it.each([400, 403, 422])(
+    "getSemanticHistory propagates status %s",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response("rejected", { status }));
+      const client = new MemoryClient("http://localhost:8081");
+      await expect(
+        client.getSemanticHistory({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId: "latest",
+          cursor: "invalid",
+        }),
+      ).rejects.toMatchObject({ status });
+    },
+  );
+
+  it.each(["", "   ", ".", ".."])(
+    "getSemanticHistory rejects invalid segment %j before fetching",
+    async (memoryId) => {
+      const client = new MemoryClient("http://localhost:8081");
+      await expect(
+        client.getSemanticHistory({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId,
+        }),
+      ).rejects.toThrow("Invalid memory id");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+  it("getProceduralHistory preserves version metadata and continuation filters", async () => {
+    const page = {
+      entries: [
+        {
+          id: "old",
+          memory_lineage_id: "lineage",
+          version: 1,
+          is_latest: false,
+          previous_version_id: "earlier",
+          content: "prior fact",
+        },
+      ],
+      count: 1,
+      next_cursor: "next",
+    };
+    fetchMock.mockResolvedValueOnce(mockJsonResponse(page));
+    const client = new MemoryClient("http://localhost:8081");
+    const result = await client.getProceduralHistory({
+      orgId: "org1",
+      projectId: "proj1",
+      memoryId: "latest?foreign",
+      userId: "user1",
+      visibility: "private",
+      limit: 2,
+      cursor: "opaque+cursor=",
+    });
+    const url = new URL(getCallUrl(fetchMock.mock.calls[0]));
+    expect(url.pathname).toBe(
+      "/api/v1/memory/procedural/latest%3Fforeign/history",
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      org_id: "org1",
+      project_id: "proj1",
+      user_id: "user1",
+      visibility: "private",
+      limit: "2",
+      cursor: "opaque+cursor=",
+    });
+    expect(result).toEqual(page);
+  });
+
+  it("getProceduralHistory returns null for an inaccessible reference", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ detail: "Procedural memory not found" }, 404),
+    );
+    const client = new MemoryClient("http://localhost:8081");
+    expect(
+      await client.getProceduralHistory({
+        orgId: "org1",
+        projectId: "proj1",
+        memoryId: "missing",
+      }),
+    ).toBeNull();
+  });
+
+  it("getProceduralHistory surfaces a router 404 instead of returning null", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ detail: "Not Found" }, 404),
+    );
+    const client = new MemoryClient("http://localhost:8081");
+    await expect(
+      client.getProceduralHistory({
+        orgId: "org1",
+        projectId: "proj1",
+        memoryId: "latest",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it.each([400, 403, 422])(
+    "getProceduralHistory propagates status %s",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response("rejected", { status }));
+      const client = new MemoryClient("http://localhost:8081");
+      await expect(
+        client.getProceduralHistory({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId: "latest",
+          cursor: "invalid",
+        }),
+      ).rejects.toMatchObject({ status });
+    },
+  );
+
+  it.each(["", "   ", ".", ".."])(
+    "getProceduralHistory rejects invalid segment %j before fetching",
+    async (memoryId) => {
+      const client = new MemoryClient("http://localhost:8081");
+      await expect(
+        client.getProceduralHistory({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId,
+        }),
+      ).rejects.toThrow("Invalid memory id");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("getSemantic by label", async () => {
     fetchMock.mockResolvedValueOnce(
       mockJsonResponse({
@@ -309,7 +508,12 @@ describe("SemanticMemory", () => {
   });
 
   it("getSemantic returns null on 404", async () => {
-    fetchMock.mockResolvedValueOnce(new Response("not found", { status: 404 }));
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse(
+        { detail: "Semantic memory not found: missing-id" },
+        404,
+      ),
+    );
 
     const client = new MemoryClient("http://localhost:8081");
     const result = await client.getSemantic({
@@ -798,7 +1002,9 @@ describe("ProceduralMemory", () => {
   });
 
   it("getProcedural by id — 404 returns null", async () => {
-    fetchMock.mockResolvedValueOnce(new Response("not found", { status: 404 }));
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ detail: "Procedural memory not found: missing" }, 404),
+    );
 
     const client = new MemoryClient("http://localhost:8081");
     const result = await client.getProcedural({

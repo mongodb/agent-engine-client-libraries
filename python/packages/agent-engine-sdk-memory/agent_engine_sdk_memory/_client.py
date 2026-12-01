@@ -10,15 +10,19 @@ import logging
 import warnings
 from collections.abc import Callable, Mapping
 from typing import Any, cast
-from urllib.parse import quote
 
 import httpx
 
 from agent_engine_sdk_memory._transport import (
+    is_missing_memory,
     malformed_body_as_server_error,
     raise_for_status,
 )
-from agent_engine_sdk_memory._wire import custom_retrieve_body, custom_save_body
+from agent_engine_sdk_memory._wire import (
+    custom_retrieve_body,
+    custom_save_body,
+    quote_path_segment,
+)
 from agent_engine_sdk_memory.errors import MemoryConnectionError
 from agent_engine_sdk_memory.models import (
     ContextResponse,
@@ -60,22 +64,6 @@ def _require_session_id(session_id: str | None) -> str:
     if not session_id or not session_id.strip():
         raise ValueError("session_id is required for memory server requests")
     return session_id.strip()
-
-
-def _quote_path_segment(value: object) -> str:
-    """URL-encode a value for interpolation as a single URL path segment.
-
-    Memory ids are caller- or server-controlled strings; encoding keeps '?'
-    and '#' from breaking the request's query string and '..' segments from
-    traversing outside the memory route. Bare dot segments are
-    refused outright: quote() leaves dots untouched, so an id of exactly '.'
-    or '..' would survive encoding and collapse into a parent-path rewrite
-    when the URL is parsed.
-    """
-    s = str(value)
-    if s in (".", ".."):
-        raise ValueError(f"Invalid memory id: bare dot segment {s!r}")
-    return quote(s, safe="")
 
 
 _CREATE_EPISODIC_EXTRA_FIELDS = (
@@ -515,7 +503,7 @@ class MemoryClient:
                 id_params["visibility"] = visibility
             resp = self._send(
                 self._client.get,
-                f"{self._base_url}{self._api_prefix}/semantic/{_quote_path_segment(id)}",
+                f"{self._base_url}{self._api_prefix}/semantic/{quote_path_segment(id)}",
                 params=id_params,
                 headers=self._request_headers(),
             )
@@ -528,7 +516,7 @@ class MemoryClient:
                 headers=self._request_headers(),
             )
 
-        if resp.status_code == 404:
+        if is_missing_memory(resp):
             return None
         raise_for_status(resp)
 
@@ -540,6 +528,74 @@ class MemoryClient:
             # envelope without entries is malformed, not a record.
             entries = _require_list(data.get("entries"), dict)
             return entries[0] if entries else None
+
+    def get_semantic_history(
+        self,
+        org_id: str,
+        project_id: str,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Get one bounded page of predecessors for a latest semantic memory."""
+        params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
+        if user_id is not None:
+            params["user_id"] = user_id
+        if visibility is not None:
+            params["visibility"] = visibility
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = cursor
+        resp = self._send(
+            self._client.get,
+            f"{self._base_url}{self._api_prefix}/semantic/"
+            f"{quote_path_segment(memory_id)}/history",
+            params=params,
+            headers=self._request_headers(),
+        )
+        if is_missing_memory(resp):
+            return None
+        raise_for_status(resp)
+        with malformed_body_as_server_error(resp, "get_semantic_history"):
+            return _require_object(resp.json())
+
+    def get_procedural_history(
+        self,
+        org_id: str,
+        project_id: str,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Get one bounded page of predecessors for a latest procedural memory."""
+        params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
+        if user_id is not None:
+            params["user_id"] = user_id
+        if visibility is not None:
+            params["visibility"] = visibility
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = cursor
+        resp = self._send(
+            self._client.get,
+            f"{self._base_url}{self._api_prefix}/procedural/"
+            f"{quote_path_segment(memory_id)}/history",
+            params=params,
+            headers=self._request_headers(),
+        )
+        if is_missing_memory(resp):
+            return None
+        raise_for_status(resp)
+        with malformed_body_as_server_error(resp, "get_procedural_history"):
+            return _require_object(resp.json())
 
     def update_semantic(
         self,
@@ -569,7 +625,7 @@ class MemoryClient:
 
         resp = self._send(
             self._client.patch,
-            f"{self._base_url}{self._api_prefix}/semantic/{_quote_path_segment(memory_id)}",
+            f"{self._base_url}{self._api_prefix}/semantic/{quote_path_segment(memory_id)}",
             json=body,
             headers=self._request_headers(),
         )
@@ -805,7 +861,7 @@ class MemoryClient:
             params=params,
             headers=self._request_headers(),
         )
-        if resp.status_code == 404:
+        if is_missing_memory(resp):
             return None
         raise_for_status(resp)
 
@@ -932,7 +988,7 @@ class MemoryClient:
                 id_params["visibility"] = visibility
             resp = self._send(
                 self._client.get,
-                f"{self._base_url}{self._api_prefix}/procedural/{_quote_path_segment(id)}",
+                f"{self._base_url}{self._api_prefix}/procedural/{quote_path_segment(id)}",
                 params=id_params,
                 headers=self._request_headers(),
             )
@@ -955,7 +1011,7 @@ class MemoryClient:
                 headers=self._request_headers(),
             )
 
-        if resp.status_code == 404:
+        if is_missing_memory(resp):
             return None
         raise_for_status(resp)
 
@@ -1048,7 +1104,7 @@ class MemoryClient:
 
         resp = self._send(
             self._client.patch,
-            f"{self._base_url}{self._api_prefix}/procedural/{_quote_path_segment(memory_id)}",
+            f"{self._base_url}{self._api_prefix}/procedural/{quote_path_segment(memory_id)}",
             json=body,
             headers=self._request_headers(),
             params={
@@ -1111,7 +1167,7 @@ class MemoryClient:
 
         resp = self._send(
             self._client.delete,
-            f"{self._base_url}{self._api_prefix}/procedural/{_quote_path_segment(memory_id)}",
+            f"{self._base_url}{self._api_prefix}/procedural/{quote_path_segment(memory_id)}",
             params=params,
             headers=self._request_headers(),
         )
@@ -1240,7 +1296,7 @@ class MemoryClient:
 
         resp = self._send(
             self._client.post,
-            f"{self._base_url}{self._api_prefix}/types/{_quote_path_segment(memory_type)}",
+            f"{self._base_url}{self._api_prefix}/types/{quote_path_segment(memory_type)}",
             json=body,
             headers=self._request_headers(),
         )
@@ -1262,7 +1318,7 @@ class MemoryClient:
         resp = self._send(
             self._client.post,
             f"{self._base_url}{self._api_prefix}"
-            f"/types/{_quote_path_segment(memory_type)}/retrieve",
+            f"/types/{quote_path_segment(memory_type)}/retrieve",
             json=body,
             headers=self._request_headers(),
         )

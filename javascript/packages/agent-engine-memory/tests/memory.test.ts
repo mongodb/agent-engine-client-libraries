@@ -409,3 +409,89 @@ describe("app-bound ambient identity is authoritative", () => {
     expect(seenUser()).toBe("ambient-user");
   });
 });
+
+describe("public semantic history", () => {
+  it.each([undefined, "project"])(
+    "preserves identity and page metadata for project %s",
+    async (projectId) => {
+      const page = {
+        entries: [
+          {
+            id: "old",
+            memory_lineage_id: "lineage",
+            version: 1,
+            is_latest: false,
+            previous_version_id: "earlier",
+          },
+        ],
+        count: 1,
+        next_cursor: "next",
+      };
+      const { fetchImpl, calls } = fakeFetch([{ json: page }]);
+      const memory = new Memory({
+        baseUrl: "https://backend.test",
+        projectId,
+        serviceAccountToken: "test-token",
+        fetchImpl,
+      }).bind({ userId: "bound-user" });
+      const result = await memory.getSemanticHistory({
+        memoryId: "latest?foreign",
+        visibility: "private",
+        limit: 2,
+        cursor: "opaque+cursor=",
+      });
+      expect(result).toEqual(page);
+      const url = new URL(calls[0].url);
+      expect(url.pathname).toBe(
+        `${projectId ? "/api/v1/projects/project/memory" : "/api/v1/memory"}/semantic/latest%3Fforeign/history`,
+      );
+      expect(url.searchParams.get("user_id")).toBe("bound-user");
+      expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
+      expect(url.searchParams.get("limit")).toBe("2");
+      expect(calls[0].headers.Authorization).toBe("Bearer test-token");
+    },
+  );
+});
+
+describe("public procedural history", () => {
+  it.each([undefined, "project"])(
+    "preserves identity and page metadata for project %s",
+    async (projectId) => {
+      const page = {
+        entries: [
+          {
+            id: "old",
+            memory_lineage_id: "lineage",
+            version: 1,
+            is_latest: false,
+            previous_version_id: "earlier",
+          },
+        ],
+        count: 1,
+        next_cursor: "next",
+      };
+      const { fetchImpl, calls } = fakeFetch([{ json: page }]);
+      const memory = new Memory({
+        baseUrl: "https://backend.test",
+        projectId,
+        serviceAccountToken: "test-token",
+        fetchImpl,
+      }).bind({ userId: "bound-user" });
+      const result = await memory.getProceduralHistory({
+        memoryId: "latest?foreign",
+        visibility: "private",
+        limit: 2,
+        cursor: "opaque+cursor=",
+      });
+      expect(result).toEqual(page);
+      const url = new URL(calls[0].url);
+      expect(url.pathname).toBe(
+        `${projectId ? "/api/v1/projects/project/memory" : "/api/v1/memory"}/procedural/latest%3Fforeign/history`,
+      );
+      expect(url.searchParams.get("user_id")).toBe("bound-user");
+      expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
+      expect(url.searchParams.get("limit")).toBe("2");
+      expect(calls[0].headers.Authorization).toBe("Bearer test-token");
+    },
+  );
+});

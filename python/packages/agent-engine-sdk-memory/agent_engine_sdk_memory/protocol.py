@@ -182,6 +182,26 @@ class MemoryCrudClient(Protocol):
         visibility: str | None = None,
     ) -> Any | None: ...
 
+    def get_semantic_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None: ...
+
+    def get_procedural_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None: ...
+
     def create_episodic(
         self,
         *,

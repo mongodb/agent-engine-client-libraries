@@ -9,6 +9,8 @@ import type {
   CustomMemoryRetrieveResult,
   CustomMemorySaveResult,
   MemoryChunk,
+  SemanticHistoryPage,
+  ProceduralHistoryPage,
   WriteTurnResult,
 } from "./models.js";
 
@@ -146,6 +148,22 @@ export interface MemoryCrudClient {
     userId?: string | null;
     visibility?: string | null;
   }): Promise<unknown | null>;
+
+  getSemanticHistory(args: {
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  }): Promise<SemanticHistoryPage | null>;
+
+  getProceduralHistory(args: {
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  }): Promise<ProceduralHistoryPage | null>;
 
   createEpisodic(args: {
     title: string;

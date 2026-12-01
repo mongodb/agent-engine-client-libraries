@@ -617,6 +617,15 @@ export class ConnectorExecutor {
     ) {
       headers["User-Agent"] = USER_AGENT;
     }
+    // Versioned APIs serve each operation at the version its media type
+    // names; an Accept from tool.yaml or a header argument still wins.
+    if (
+      tool.accept !== undefined &&
+      tool.accept !== null &&
+      !Object.keys(headers).some((name) => name.toLowerCase() === "accept")
+    ) {
+      headers["Accept"] = tool.accept;
+    }
 
     const url = new URL(`${auth.baseUrl}${path}`);
     if (query.length > 0) {

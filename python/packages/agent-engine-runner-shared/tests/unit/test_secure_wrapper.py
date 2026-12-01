@@ -4055,3 +4055,85 @@ class TestDurableToolFailureRedaction:
         decoded = decode_tool_failure(encoded, RuntimeError(encoded))
 
         assert decoded.error == message
+
+
+class TestToolOutputGuardrailBlock:
+    """The OE answers a blocked local tool result with 422; the runner must stop."""
+
+    _SERVICE = "https://oe.ns.svc.cluster.local:8443"
+
+    @classmethod
+    def _assert_one_blocked_post(cls, client: MagicMock) -> None:
+        # A 422 is final: a retry would deliver the blocked result again.
+        assert client.post.call_count == 1
+        assert client.post.call_args.args[0] == f"{cls._SERVICE}/tool/result"
+
+    @classmethod
+    def _oe_answers_422(cls) -> Any:
+        """Patch the HTTP client so /tool/result answers the OE's block response."""
+        create_client = patch("agent_engine_runner_shared.secure_wrapper.get_shared_client")
+        client = create_client.start().return_value
+        TestOeRoundTripSpans._wire_stream_to_post(client)
+        client.post.return_value = httpx.Response(
+            422,
+            json={"code": "GUARDRAIL_BLOCKED", "error": "PII guardrail blocked"},
+            request=httpx.Request("POST", f"{cls._SERVICE}/tool/result"),
+        )
+        return create_client, client
+
+    def test_a_blocked_local_result_raises_and_is_never_returned(self) -> None:
+        from agent_engine_runner_shared.models import ToolExecuteResponse
+        from agent_engine_runner_shared.secure_wrapper import SecureToolWrapper, ToolPlatformError
+
+        wrapper = SecureToolWrapper(self._SERVICE, "exec-1")
+        create_client, client = self._oe_answers_422()
+        try:
+            with patch(
+                "agent_engine_runner_shared.secure_wrapper.request_oe_approval",
+                return_value=ToolExecuteResponse(proceed=True, route_to="callback"),
+            ):
+                with pytest.raises(ToolPlatformError, match="HTTP 422") as caught:
+                    wrapper.execute_tool(
+                        "lookup", {}, is_local=True, local_executor=lambda: "jane@example.com"
+                    )
+        finally:
+            create_client.stop()
+        assert "jane@" not in str(caught.value)
+        self._assert_one_blocked_post(client)
+
+    def test_a_blocked_suspend_raises_and_starts_no_review(self) -> None:
+        from unittest.mock import Mock
+
+        from agent_engine_runner_shared import hooks
+        from agent_engine_runner_shared.context import (
+            clear_execution_context,
+            set_execution_context,
+        )
+        from agent_engine_runner_shared.models import SuspendPayload, ToolExecuteResponse
+        from agent_engine_runner_shared.secure_wrapper import SecureToolWrapper, ToolPlatformError
+
+        wrapper = SecureToolWrapper(self._SERVICE, "exec-1")
+        tokens = set_execution_context(execution_id="exec-1", wrapper=wrapper, oe_url=self._SERVICE)
+        handler = Mock(return_value={"decision": "approved"})
+        create_client, client = self._oe_answers_422()
+        try:
+            hooks.register_suspend_handler(handler)
+            with patch(
+                "agent_engine_runner_shared.secure_wrapper.request_oe_approval",
+                return_value=ToolExecuteResponse(proceed=True, route_to="callback"),
+            ):
+                with pytest.raises(ToolPlatformError, match="HTTP 422"):
+                    wrapper.execute_tool(
+                        "review",
+                        {},
+                        is_local=True,
+                        local_executor=lambda: SuspendPayload(
+                            suspend_reason="approve mail to jane@example.com"
+                        ).to_json(),
+                    )
+                handler.assert_not_called()
+        finally:
+            create_client.stop()
+            clear_execution_context(tokens)
+            hooks.reset_hooks()
+        self._assert_one_blocked_post(client)

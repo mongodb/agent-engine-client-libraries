@@ -8,8 +8,10 @@
     - [buildContext()](#api-buildcontext)
     - [close()](#api-close)
     - [discoverProcedures()](#api-discoverprocedures)
+    - [getProceduralHistory()](#api-getproceduralhistory)
     - [getProcedure()](#api-getprocedure)
     - [getSemantic()](#api-getsemantic)
+    - [getSemanticHistory()](#api-getsemantichistory)
     - [getTaxonomicTerm()](#api-gettaxonomicterm)
     - [listDomains()](#api-listdomains)
     - [listEpisodes()](#api-listepisodes)
@@ -38,7 +40,9 @@
     - [discoverProcedures()](#api-discoverprocedures-1)
     - [getDistinctDomains()](#api-getdistinctdomains)
     - [getProcedural()](#api-getprocedural)
+    - [getProceduralHistory()](#api-getproceduralhistory-1)
     - [getSemantic()](#api-getsemantic-1)
+    - [getSemanticHistory()](#api-getsemantichistory-1)
     - [getTaxonomic()](#api-gettaxonomic)
     - [listEpisodic()](#api-listepisodic)
     - [recordTurn()](#api-recordturn-1)
@@ -66,7 +70,9 @@
     - [createTaxonomic()](#api-createtaxonomic-1)
     - [getDistinctDomains()](#api-getdistinctdomains-1)
     - [getProcedural()](#api-getprocedural-1)
+    - [getProceduralHistory()](#api-getproceduralhistory-2)
     - [getSemantic()](#api-getsemantic-2)
+    - [getSemanticHistory()](#api-getsemantichistory-2)
     - [getTaxonomic()](#api-gettaxonomic-1)
     - [listEpisodic()](#api-listepisodic-1)
     - [retrieveCustom()](#api-retrievecustom-1)
@@ -93,10 +99,12 @@
   - [MemoryChunk](#api-memorychunk)
   - [MemoryOptions](#api-memoryoptions)
   - [MemorySource](#api-memorysource)
+  - [ProceduralHistoryPage](#api-proceduralhistorypage)
   - [RequestExtras](#api-requestextras)
   - [ResolvedIdentity](#api-resolvedidentity)
   - [RetrievedCustomMemory](#api-retrievedcustommemory)
   - [SearchSource](#api-searchsource)
+  - [SemanticHistoryPage](#api-semantichistorypage)
   - [TagMap](#api-tagmap)
   - [TagScalar](#api-tagscalar)
   - [WriteTurnResult](#api-writeturnresult)
@@ -251,6 +259,43 @@ discoverProcedures(args): Promise<Record<string, unknown>[]>;
 
 `Promise`\<`Record`\<`string`, `unknown`\>[]\>
 
+<a id="api-getproceduralhistory"></a>
+
+##### getProceduralHistory()
+
+```ts
+getProceduralHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
 <a id="api-getprocedure"></a>
 
 ##### getProcedure()
@@ -293,6 +338,45 @@ getSemantic(args): Promise<unknown>;
 **Returns**
 
 `Promise`\<`unknown`\>
+
+<a id="api-getsemantichistory"></a>
+
+##### getSemanticHistory()
+
+```ts
+getSemanticHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+Read one predecessor page. Continue with the same reference and filters.
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
 
 <a id="api-gettaxonomicterm"></a>
 
@@ -1292,6 +1376,47 @@ getProcedural(args): Promise<unknown>;
 
 [`MemoryCrudClient`](#api-memorycrudclient).[`getProcedural`](#api-getprocedural-1)
 
+<a id="api-getproceduralhistory-1"></a>
+
+##### getProceduralHistory()
+
+```ts
+getProceduralHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
+**Implementation of**
+
+[`MemoryCrudClient`](#api-memorycrudclient).[`getProceduralHistory`](#api-getproceduralhistory-2)
+
 <a id="api-getsemantic-1"></a>
 
 ##### getSemantic()
@@ -1316,6 +1441,47 @@ getSemantic(args): Promise<unknown>;
 **Implementation of**
 
 [`MemoryCrudClient`](#api-memorycrudclient).[`getSemantic`](#api-getsemantic-2)
+
+<a id="api-getsemantichistory-1"></a>
+
+##### getSemanticHistory()
+
+```ts
+getSemanticHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
+**Implementation of**
+
+[`MemoryCrudClient`](#api-memorycrudclient).[`getSemanticHistory`](#api-getsemantichistory-2)
 
 <a id="api-gettaxonomic"></a>
 
@@ -2141,6 +2307,43 @@ getProcedural(args): Promise<unknown>;
 
 `Promise`\<`unknown`\>
 
+<a id="api-getproceduralhistory-2"></a>
+
+##### getProceduralHistory()
+
+```ts
+getProceduralHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
 <a id="api-getsemantic-2"></a>
 
 ##### getSemantic()
@@ -2161,6 +2364,43 @@ getSemantic(args): Promise<unknown>;
 **Returns**
 
 `Promise`\<`unknown`\>
+
+<a id="api-getsemantichistory-2"></a>
+
+##### getSemanticHistory()
+
+```ts
+getSemanticHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
 
 <a id="api-gettaxonomic-1"></a>
 
@@ -2657,6 +2897,16 @@ Source type for memory chunks.
 
 ***
 
+<a id="api-proceduralhistorypage"></a>
+
+### ProceduralHistoryPage
+
+```ts
+type ProceduralHistoryPage = z.infer<typeof ProceduralHistoryPageSchema>;
+```
+
+***
+
 <a id="api-requestextras"></a>
 
 ### RequestExtras
@@ -2705,6 +2955,16 @@ A memory source that `Memory.search` can query.
 
 Mirrors `MemorySource` minus `stm` (short-term turns are not a search target).
 Callers may pass either the constant or its string value.
+
+***
+
+<a id="api-semantichistorypage"></a>
+
+### SemanticHistoryPage
+
+```ts
+type SemanticHistoryPage = z.infer<typeof SemanticHistoryPageSchema>;
+```
 
 ***
 

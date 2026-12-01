@@ -25,6 +25,7 @@ from agent_engine_sdk_adk.route import (
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 _PIN_HINT = f"pin google-adk<={re.escape(adk_compat.TESTED_ADK_MAX)}"
+_FIRST_UNSUPPORTED_ADK_MAJOR = 3
 
 
 class _ItemNode(Node):
@@ -39,13 +40,32 @@ def _echo(node_input: str) -> str:
     return node_input
 
 
-def test_tested_range_matches_the_floor_and_the_lock() -> None:
+def _declared_adk_requirement() -> str:
     pyproject = tomllib.loads((_PACKAGE / "pyproject.toml").read_text())
-    floor = next(
-        requirement.split(">=")[1].split(",")[0]
-        for requirement in pyproject["project"]["dependencies"]
-        if requirement.startswith("google-adk>=")
+    requirement = next(
+        (
+            requirement
+            for requirement in pyproject["project"]["dependencies"]
+            if requirement.startswith("google-adk")
+            and not requirement.startswith("google-adk-")
+        ),
+        None,
     )
+    assert requirement is not None, "no google-adk requirement in pyproject.toml"
+    return requirement
+
+
+def _release(version: str) -> tuple[int, ...]:
+    # Equivalent spellings (3, 3.0, 3.0.0) must compare equal, or a specifier
+    # rewrite to <3.0 would trip the ceiling guard below.
+    parts = tuple(int(part) for part in version.split("."))
+    while parts and parts[-1] == 0:
+        parts = parts[:-1]
+    return parts
+
+
+def test_tested_range_matches_the_floor_and_the_lock() -> None:
+    floor = _declared_adk_requirement().split(">=")[1].split(",")[0]
     lock = tomllib.loads((_PACKAGE.parents[1] / "uv.lock").read_text())
     locked = next(
         package["version"]
@@ -56,6 +76,25 @@ def test_tested_range_matches_the_floor_and_the_lock() -> None:
     # The messages promise this range, so it must be what CI actually tests:
     # the minimum-version suite installs the floor and the main suite the lock.
     assert (adk_compat.TESTED_ADK_MIN, adk_compat.TESTED_ADK_MAX) == (floor, locked)
+
+
+def test_declared_range_admits_a_release_newer_than_the_tested_one() -> None:
+    # Applications choose their own google-adk 2.x release (README, "ADK
+    # compatibility") and adk_compat decides at run time whether that release
+    # supports a feature. A cap at the tested maximum refuses the install
+    # instead, so the compatibility path never runs.
+    requirement = _declared_adk_requirement()
+    upper = re.search(r"<=?([0-9][0-9.]*)", requirement)
+    assert upper, f"no upper bound in {requirement!r}"
+    assert _release(upper[1]) > _release(adk_compat.TESTED_ADK_MAX), (
+        f"{requirement} must admit a google-adk release newer than the tested "
+        f"{adk_compat.TESTED_ADK_MAX}"
+    )
+    # The README promises applications choose their own google-adk 2.x release,
+    # so the range must keep out 3.x.
+    assert _release(upper[1]) <= (_FIRST_UNSUPPORTED_ADK_MAJOR,), (
+        f"{requirement} must exclude google-adk {_FIRST_UNSUPPORTED_ADK_MAJOR}.x"
+    )
 
 
 def test_moved_parallel_worker_module_refuses_only_worker_apps(

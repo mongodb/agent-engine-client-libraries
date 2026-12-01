@@ -6,6 +6,7 @@ import {
   BaseCheckpointSaver,
   MemorySaver,
   emptyCheckpoint,
+  type DeltaChannel,
 } from "@langchain/langgraph";
 import type {
   ChannelVersions,
@@ -30,11 +31,45 @@ import {
   type SecureToolWrapper,
 } from "@mongodb-js/agent-engine-runner-shared";
 
+import {
+  materializeDeltaChannels,
+  type CancelledTurnSaver,
+} from "./cancelled_turn.js";
 import { noteRaisedInterrupts } from "./raised_interrupts.js";
 import {
   channelValuesToStateSnapshot,
   stateSnapshotToChannelValues,
 } from "./workflow_state.js";
+
+/**
+ * Config key carrying the graph's delta channels, so the per-step
+ * finalization inside `put` can restore them without the graph.
+ */
+export const DELTA_CHANNELS_CONFIG_KEY = "agent_engine_delta_channels";
+
+function deltaChannelsFromConfig(
+  config: RunnableConfig,
+): Record<string, DeltaChannel> {
+  const value = config.configurable?.[DELTA_CHANNELS_CONFIG_KEY];
+  return value !== null && typeof value === "object"
+    ? (value as Record<string, DeltaChannel>)
+    : {};
+}
+
+/**
+ * `putWrites` as newer @langchain/langgraph-checkpoint releases declare it.
+ * Write order is only attempt-stable where @langchain/langgraph passes the
+ * path and the saver stores it; the lockfile's pinned 1.4.15 and 1.1.5 do
+ * neither, so there the argument is dropped and writes stay in task-id order.
+ */
+interface PathAwareWriteSaver {
+  putWrites(
+    config: RunnableConfig,
+    writes: PendingWrite[],
+    taskId: string,
+    taskPath?: string,
+  ): Promise<void>;
+}
 
 type PlatformWorkflowClient = Pick<
   WorkflowClient,
@@ -151,23 +186,76 @@ export class PlatformCheckpointer extends BaseCheckpointSaver<string | number> {
     });
   }
 
-  async completeExecution(attempt: AttemptContext): Promise<void> {
-    const tuple = await this.scratch.getTuple({
+  async completeExecution(
+    attempt: AttemptContext,
+    deltaChannels: Record<string, DeltaChannel> = {},
+  ): Promise<void> {
+    const latestConfig = {
       configurable: { thread_id: scratchThreadId(attempt) },
-    });
+    };
+    const tuple = await this.scratch.getTuple(latestConfig);
     if (tuple === undefined) {
       throw new UnsupportedDurableGraphError(
         "durable execution completed without final application state",
       );
     }
+    const channelValues = await this.committedValues(
+      attempt,
+      latestConfig,
+      tuple.checkpoint,
+      deltaChannels,
+    );
     await this.workflowClient().completeExecution(
       completeExecutionCommand(
         attempt,
-        channelValuesToStateSnapshot(
-          tuple.checkpoint.channel_values,
-          attempt.replayMode,
-        ),
+        channelValuesToStateSnapshot(channelValues, attempt.replayMode),
       ),
+    );
+  }
+
+  /**
+   * The channel values a stored scratch checkpoint presents to OE.
+   *
+   * A checkpoint keeps a delta channel only as a periodic snapshot, so the
+   * plain value has to be restored before the state can be committed or
+   * matched against a step marker.
+   */
+  async committedValues(
+    attempt: AttemptContext,
+    config: RunnableConfig,
+    checkpoint: Checkpoint,
+    deltaChannels: Record<string, DeltaChannel> = {},
+  ): Promise<Record<string, unknown>> {
+    return this.publishableChannelValues(
+      {
+        configurable: {
+          ...this.durableConfig(config, attempt).configurable,
+          checkpoint_id: checkpoint.id,
+        },
+      },
+      checkpoint.channel_values,
+      deltaChannels,
+    );
+  }
+
+  /**
+   * Restore the delta channels a checkpoint does not store, so the state
+   * submitted to OE (and later seeded back) carries them. The writes replay in
+   * the order the saver returns them, which is attempt-stable only on releases
+   * that record the task path (see `PathAwareWriteSaver`).
+   */
+  private async publishableChannelValues(
+    config: RunnableConfig,
+    values: Record<string, unknown> | undefined,
+    deltaChannels: Record<string, DeltaChannel>,
+  ): Promise<Record<string, unknown>> {
+    const channelValues = values ?? {};
+    if (Object.keys(deltaChannels).length === 0) return channelValues;
+    return materializeDeltaChannels(
+      this.scratch as unknown as CancelledTurnSaver,
+      config,
+      channelValues,
+      deltaChannels,
     );
   }
 
@@ -239,7 +327,11 @@ export class PlatformCheckpointer extends BaseCheckpointSaver<string | number> {
       const command = finalizeCurrentStepCommand(
         attempt,
         channelValuesToStateSnapshot(
-          checkpoint.channel_values,
+          await this.publishableChannelValues(
+            result,
+            checkpoint.channel_values,
+            deltaChannelsFromConfig(config),
+          ),
           attempt.replayMode,
         ),
       );
@@ -277,6 +369,7 @@ export class PlatformCheckpointer extends BaseCheckpointSaver<string | number> {
     config: RunnableConfig,
     writes: PendingWrite[],
     taskId: string,
+    taskPath?: string,
   ): Promise<void> {
     throwIfPlatformFailed();
     const attempt = currentAttemptContext();
@@ -285,10 +378,14 @@ export class PlatformCheckpointer extends BaseCheckpointSaver<string | number> {
       return;
     }
     noteRaisedInterrupts(attempt, writes);
-    await this.scratch.putWrites(
+    // The path orders a step's writes the same way on every attempt. Without
+    // it the saver falls back to task ids, which differ between a run and its
+    // replay and reorder parallel Send tasks' results.
+    await (this.scratch as unknown as PathAwareWriteSaver).putWrites(
       this.durableConfig(config, attempt),
       writes,
       taskId,
+      taskPath,
     );
   }
 
@@ -327,10 +424,13 @@ export class PlatformCheckpointer extends BaseCheckpointSaver<string | number> {
     config: RunnableConfig,
     attempt: AttemptContext,
   ): RunnableConfig {
+    const configurable = { ...(config.configurable ?? {}) };
+    // Channel instances belong to the run, not to the stored config.
+    delete configurable[DELTA_CHANNELS_CONFIG_KEY];
     return {
       ...config,
       configurable: {
-        ...(config.configurable ?? {}),
+        ...configurable,
         thread_id: scratchThreadId(attempt),
         checkpoint_ns: config.configurable?.["checkpoint_ns"] ?? "",
       },

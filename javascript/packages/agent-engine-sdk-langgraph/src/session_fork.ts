@@ -35,6 +35,7 @@ import {
   OE_STEP_ORDINAL_METADATA_KEY,
   PlatformCheckpointer,
 } from "./platform_checkpointer.js";
+import { graphDeltaChannels } from "./durable_delta_channels.js";
 import { checkpointThreadId, type ResolveThreadIdHook } from "./thread_id.js";
 import { channelValuesToStateSnapshot } from "./workflow_state.js";
 
@@ -264,9 +265,16 @@ export async function forkDurableSession(
     throw new Error("durable branch point is not a committed root step");
   }
   const stepOrdinal = oeStepOrdinal(source.metadata);
+  // CreateBranch hash-validates this state against the committed step marker,
+  // so it has to carry the same delta channels the step published.
   // Materialized state adds unwritten reducer defaults absent from the OE hash.
   const sourceState = channelValuesToStateSnapshot(
-    (source.checkpoint.channel_values ?? {}) as Record<string, unknown>,
+    await checkpointer.committedValues(
+      context,
+      args.config,
+      source.checkpoint,
+      graphDeltaChannels(graph),
+    ),
     context.replayMode,
   );
   const branchSource = `${identity.executionId}/step/${stepOrdinal}`;

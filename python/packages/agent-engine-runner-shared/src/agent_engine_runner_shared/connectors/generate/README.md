@@ -161,7 +161,11 @@ are not fetched. Multipart file parts and unrecognized media types are unsupport
 Required nullable form and multipart values are also unsupported because their
 encoders would omit them. Required nullable text bodies have no distinct null spelling
 and are unsupported. Response schemas are not compiled; the existing executor returns
-bounded UTF-8 response text to the tool caller.
+bounded UTF-8 response text to the tool caller. Only the first 2xx response's vendor
+JSON media type, or failing that its vendor CSV type, is recorded, as `accept`,
+preferring the request's own vendor type because versioned APIs require the two to
+match; a response that offers `application/json` records none. Other vendor formats,
+such as Atlas's `+gzip` downloads, record none: the executor returns only text.
 
 ## Files and responsibilities
 

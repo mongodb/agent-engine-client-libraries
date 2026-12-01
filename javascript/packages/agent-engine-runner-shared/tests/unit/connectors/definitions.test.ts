@@ -222,6 +222,18 @@ describe("connector definitions", () => {
     expect(messages(result)).toContain("form bodies must be wrapped objects");
   });
 
+  it("rejects an Accept media type that could inject a header", () => {
+    const document = fixtureDocument();
+    const first = (
+      document["tools"] as Array<Record<string, unknown>>
+    )[0] as Record<string, unknown>;
+    first["accept"] = "application/vnd.x+json\r\nX-Injected: 1";
+    const result = ToolDefinitionsSchema.safeParse(document);
+    expect(messages(result)).toContain(
+      "accept must be a vendor application +json or +csv media type",
+    );
+  });
+
   it("rejects unknown query serialization styles", () => {
     const document = fixtureDocument();
     const first = (

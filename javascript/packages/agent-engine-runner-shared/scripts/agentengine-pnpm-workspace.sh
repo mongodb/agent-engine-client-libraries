@@ -5,8 +5,8 @@
 # The runner base image ships this script, pnpm, and the files next to it.
 # It is the one install path for a pnpm workspace agent: the platform builds
 # (ECP's generated Dockerfile and the sandbox's install-typescript.sh) and
-# `agentengine dev up` are to run it, so a pnpm workspace builds the same
-# way in each place. Nothing runs it yet.
+# `agentengine dev up` all run it, so a pnpm workspace builds the same way
+# in each place.
 #
 # Usage:
 #   agentengine-pnpm-workspace.sh detect <app_dir> <install_target>

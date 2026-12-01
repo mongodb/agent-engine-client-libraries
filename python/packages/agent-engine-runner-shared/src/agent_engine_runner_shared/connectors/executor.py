@@ -230,6 +230,10 @@ class ConnectorExecutor:
             headers["Content-Type"] = content_type
         if not any(name.lower() == "user-agent" for name in headers):
             headers["User-Agent"] = USER_AGENT
+        # Versioned APIs serve each operation at the version its media type
+        # names; an Accept from tool.yaml or a header argument still wins.
+        if tool.accept and not any(name.lower() == "accept" for name in headers):
+            headers["Accept"] = tool.accept
         url = httpx.URL(base_url + path)
         if query:
             url = url.copy_merge_params(query)

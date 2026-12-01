@@ -262,6 +262,48 @@ def test_default_user_agent_yields_to_authored_header(document):
     assert user_agents() == ["custom-client/1.0"]
 
 
+def test_accept_follows_each_operation_and_yields_to_authored_header(document):
+    """Versioned APIs such as Atlas refuse an Accept naming another operation's
+    version, so each operation sends the media type its catalog entry records;
+    a tool.yaml header, in any case, replaces it, and an entry without one
+    (a catalog generated before the field existed) sends no Accept."""
+    document["tools"][0]["accept"] = "application/vnd.atlas.2023-01-01+csv"
+    document["tools"][1]["accept"] = "application/vnd.atlas.2024-10-23+json"
+    document["tools"][1]["content_type"] = "application/vnd.atlas.2024-10-23+json"
+
+    def accepts() -> dict[str, list[str]]:
+        requests = []
+        with ConnectorExecutor(
+            ToolDefinitions.model_validate(document),
+            transport=httpx.MockTransport(
+                lambda request: requests.append(request) or httpx.Response(200, text="ok")
+            ),
+        ) as executor:
+            for name, arguments in (
+                ("jiradc_getComments", {"issueIdOrKey": "DEMO-1"}),
+                ("jiradc_addComment", {"issueIdOrKey": "DEMO-1", "body": "hi"}),
+            ):
+                executor.execute(name, arguments, env={"JIRA_TOKEN": "t"})
+        return {
+            name: request.headers.get_list("accept")
+            for name, request in zip(("get", "add"), requests)
+        }
+
+    assert accepts() == {
+        "get": ["application/vnd.atlas.2023-01-01+csv"],
+        "add": ["application/vnd.atlas.2024-10-23+json"],
+    }
+    document["auth"]["headers"] = {"ACCEPT": "application/vnd.atlas.2023-01-01+json"}
+    assert accepts() == {
+        "get": ["application/vnd.atlas.2023-01-01+json"],
+        "add": ["application/vnd.atlas.2023-01-01+json"],
+    }
+    del document["auth"]["headers"]
+    for tool in document["tools"]:
+        tool.pop("accept")
+    assert accepts() == {"get": [], "add": []}
+
+
 @pytest.mark.parametrize(
     "encoding,value,expected,content_type",
     [
@@ -401,6 +443,7 @@ def test_externalized_path_credential_requires_materialization(document):
         lambda d: d["tools"][0].update(path="//other.example/path"),
         lambda d: d["tools"][0]["params"].update(query=["missing"]),
         lambda d: d["tools"][0]["inputSchema"]["properties"].update(extra={"type": "string"}),
+        lambda d: d["tools"][0].update(accept="application/vnd.x+json\r\nX-Injected: 1"),
     ],
     ids=[
         "two-credentials",
@@ -410,6 +453,7 @@ def test_externalized_path_credential_requires_materialization(document):
         "network-path",
         "unmapped-parameter",
         "unplaced-property",
+        "accept-header-injection",
     ],
 )
 def test_reject_invalid_definitions(document, change):

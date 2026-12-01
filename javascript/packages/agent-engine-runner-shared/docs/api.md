@@ -32,7 +32,9 @@
     - [createTaxonomic()](#api-createtaxonomic)
     - [getDistinctDomains()](#api-getdistinctdomains)
     - [getProcedural()](#api-getprocedural)
+    - [getProceduralHistory()](#api-getproceduralhistory)
     - [getSemantic()](#api-getsemantic)
+    - [getSemanticHistory()](#api-getsemantichistory)
     - [getTaxonomic()](#api-gettaxonomic)
     - [listEpisodic()](#api-listepisodic)
     - [retrieveCustom()](#api-retrievecustom)
@@ -1714,6 +1716,49 @@ getProcedural(args): Promise<unknown>;
 MemoryCrudClient.getProcedural
 ```
 
+<a id="api-getproceduralhistory"></a>
+
+##### getProceduralHistory()
+
+```ts
+getProceduralHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
+**Implementation of**
+
+```ts
+MemoryCrudClient.getProceduralHistory
+```
+
 <a id="api-getsemantic"></a>
 
 ##### getSemantic()
@@ -1739,6 +1784,49 @@ getSemantic(args): Promise<unknown>;
 
 ```ts
 MemoryCrudClient.getSemantic
+```
+
+<a id="api-getsemantichistory"></a>
+
+##### getSemanticHistory()
+
+```ts
+getSemanticHistory(args): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `args.cursor?` | `string` \| `null` |
+| `args.limit?` | `number` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+| `args.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
+**Implementation of**
+
+```ts
+MemoryCrudClient.getSemanticHistory
 ```
 
 <a id="api-gettaxonomic"></a>
@@ -2236,7 +2324,8 @@ new BundledTool(connector, operation): BundledTool;
 | Parameter | Type |
 | :------ | :------ |
 | `connector` | [`BundledConnector`](#api-bundledconnector) |
-| `operation` | \{ `body_encoding`: `"text"` \| `"json"` \| `"form"` \| `"multipart"` \| `"binary"`; `content_type?`: `string` \| `null`; `description`: `string`; `inputSchema`: `Record`\<`string`, `unknown`\>; `method`: `"GET"` \| `"HEAD"` \| `"OPTIONS"` \| `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"`; `name`: `string`; `params`: \{ `body`: `string`[]; `cookie`: `string`[]; `form_style`: `Record`\<`string`, `string`\>; `header`: `string`[]; `path`: `string`[]; `query`: `string`[]; `query_style`: `Record`\<`string`, `string`\>; `wrapped`: `boolean`; \}; `path`: `string`; \} |
+| `operation` | \{ `accept?`: `string` \| `null`; `body_encoding`: `"text"` \| `"json"` \| `"form"` \| `"multipart"` \| `"binary"`; `content_type?`: `string` \| `null`; `description`: `string`; `inputSchema`: `Record`\<`string`, `unknown`\>; `method`: `"GET"` \| `"HEAD"` \| `"OPTIONS"` \| `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"`; `name`: `string`; `params`: \{ `body`: `string`[]; `cookie`: `string`[]; `form_style`: `Record`\<`string`, `string`\>; `header`: `string`[]; `path`: `string`[]; `query`: `string`[]; `query_style`: `Record`\<`string`, `string`\>; `wrapped`: `boolean`; \}; `path`: `string`; \} |
+| `operation.accept?` | `string` \| `null` |
 | `operation.body_encoding` | `"text"` \| `"json"` \| `"form"` \| `"multipart"` \| `"binary"` |
 | `operation.content_type?` | `string` \| `null` |
 | `operation.description` | `string` |
@@ -2264,6 +2353,7 @@ new BundledTool(connector, operation): BundledTool;
 | :------ | :------ | :------ |
 | <a id="api-property-connector"></a> `connector` | `readonly` | [`BundledConnector`](#api-bundledconnector) |
 | <a id="api-property-operation"></a> `operation` | `readonly` | `object` |
+| `operation.accept?` | `public` | `string` \| `null` |
 | `operation.body_encoding` | `public` | `"text"` \| `"json"` \| `"form"` \| `"multipart"` \| `"binary"` |
 | `operation.content_type?` | `public` | `string` \| `null` |
 | `operation.description` | `public` | `string` |
@@ -10357,6 +10447,7 @@ Use `create(OperationPathSegmentSchema)` to create a new message.
 
 ```ts
 const OperationSchema: ZodObject<{
+  accept: ZodOptional<ZodNullable<ZodString>>;
   body_encoding: ZodDefault<ZodEnum<{
      binary: "binary";
      form: "form";
@@ -10926,6 +11017,7 @@ const ToolDefinitionsSchema: ZodObject<{
      spec_sha256: ZodOptional<ZodNullable<ZodString>>;
   }, $strict>;
   tools: ZodArray<ZodObject<{
+     accept: ZodOptional<ZodNullable<ZodString>>;
      body_encoding: ZodDefault<ZodEnum<{
         binary: "binary";
         form: "form";

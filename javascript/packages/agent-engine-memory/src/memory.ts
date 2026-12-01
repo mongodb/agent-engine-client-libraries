@@ -29,6 +29,8 @@ import {
   type CustomMemoryRetrieveResult,
   type CustomMemorySaveResult,
   type MemoryChunk,
+  type SemanticHistoryPage,
+  type ProceduralHistoryPage,
   type WriteTurnResult,
 } from "./models.js";
 import {
@@ -448,6 +450,41 @@ export class Memory {
       label: args.label,
       userId: resolved.userId,
       visibility: args.visibility,
+    });
+  }
+
+  /** Read one predecessor page. Continue with the same reference and filters. */
+  async getSemanticHistory(args: {
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  }): Promise<SemanticHistoryPage | null> {
+    const resolved = this.resolve({
+      userId: args.userId,
+      visibility: args.visibility,
+    });
+    return this.requireClient().getSemanticHistory({
+      ...args,
+      userId: resolved.userId,
+    });
+  }
+
+  async getProceduralHistory(args: {
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  }): Promise<ProceduralHistoryPage | null> {
+    const resolved = this.resolve({
+      userId: args.userId,
+      visibility: args.visibility,
+    });
+    return this.requireClient().getProceduralHistory({
+      ...args,
+      userId: resolved.userId,
     });
   }
 

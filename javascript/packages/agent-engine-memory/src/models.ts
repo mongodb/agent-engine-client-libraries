@@ -196,3 +196,8 @@ export const ContextResponseSchema = z.object({
   selected_memories: z.array(MemoryChunkSchema).nullish(),
 });
 export type ContextResponse = z.infer<typeof ContextResponseSchema>;
+
+export type {
+  SemanticHistoryPage,
+  ProceduralHistoryPage,
+} from "@mongodb-js/agent-engine-sdk";

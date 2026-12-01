@@ -1219,3 +1219,97 @@ def test_retrieve_custom_delegates_to_tenant_runtime() -> None:
         top_k=10,
     )
     assert result.count == 0
+
+
+@pytest.mark.parametrize("status", [200, 404, 403])
+def test_history_facade_appbound_reaches_real_client(monkeypatch, status):
+    import httpx
+    from agent_engine_sdk_memory import Memory, MemoryAuthError
+    from agent_engine_sdk_memory._client import MemoryClient
+
+    from agent_engine_runner_shared.runtime import TenantRuntime
+
+    _set_ambient(monkeypatch, user_id="ambient-user")
+    page = {
+        "entries": [
+            {"id": "old", "memory_lineage_id": "lineage", "version": 1, "is_latest": False}
+        ],
+        "count": 1,
+        "next_cursor": "next",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        body = {"detail": "Semantic memory not found"} if status == 404 else page
+        return httpx.Response(status, json=body)
+
+    client = MemoryClient("https://oe.test", transport=httpx.MockTransport(handler))
+    tenant = object.__new__(TenantRuntime)
+    tenant.org_id, tenant.project_id = "trusted-org", "trusted-project"
+    tenant._memory_engine = client
+    memory = Memory(runtime=AppBoundRuntime(tenant), client=AppBoundCrudClient(tenant))
+    try:
+        if status == 403:
+            with pytest.raises(MemoryAuthError):
+                memory.get_semantic_history("latest", limit=2, cursor="opaque+cursor=")
+        else:
+            result = memory.get_semantic_history("latest", limit=2, cursor="opaque+cursor=")
+            assert result == (page if status == 200 else None)
+        assert requests[0].url.path == "/api/v1/memory/semantic/latest/history"
+        assert dict(requests[0].url.params) == {
+            "org_id": "trusted-org",
+            "project_id": "trusted-project",
+            "user_id": "ambient-user",
+            "limit": "2",
+            "cursor": "opaque+cursor=",
+        }
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("status", [200, 404, 403])
+def test_procedural_history_facade_appbound_reaches_real_client(monkeypatch, status):
+    import httpx
+    from agent_engine_sdk_memory import Memory, MemoryAuthError
+    from agent_engine_sdk_memory._client import MemoryClient
+
+    from agent_engine_runner_shared.runtime import TenantRuntime
+
+    _set_ambient(monkeypatch, user_id="ambient-user")
+    page = {
+        "entries": [
+            {"id": "old", "memory_lineage_id": "lineage", "version": 1, "is_latest": False}
+        ],
+        "count": 1,
+        "next_cursor": "next",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        body = {"detail": "Procedural memory not found"} if status == 404 else page
+        return httpx.Response(status, json=body)
+
+    client = MemoryClient("https://oe.test", transport=httpx.MockTransport(handler))
+    tenant = object.__new__(TenantRuntime)
+    tenant.org_id, tenant.project_id = "trusted-org", "trusted-project"
+    tenant._memory_engine = client
+    memory = Memory(runtime=AppBoundRuntime(tenant), client=AppBoundCrudClient(tenant))
+    try:
+        if status == 403:
+            with pytest.raises(MemoryAuthError):
+                memory.get_procedural_history("latest", limit=2, cursor="opaque+cursor=")
+        else:
+            result = memory.get_procedural_history("latest", limit=2, cursor="opaque+cursor=")
+            assert result == (page if status == 200 else None)
+        assert requests[0].url.path == "/api/v1/memory/procedural/latest/history"
+        assert dict(requests[0].url.params) == {
+            "org_id": "trusted-org",
+            "project_id": "trusted-project",
+            "user_id": "ambient-user",
+            "limit": "2",
+            "cursor": "opaque+cursor=",
+        }
+    finally:
+        client.close()

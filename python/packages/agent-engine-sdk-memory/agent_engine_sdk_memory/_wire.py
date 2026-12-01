@@ -1,13 +1,14 @@
-"""Wire-body builders for the custom-type routes.
+"""Shared request-body and URL-path helpers for HTTP memory clients.
 
 Shared by the two HTTP CRUD clients (``MemoryClient`` and
-``_EmptyTenancyCrudClient``) so both send identical request bodies.
+``_EmptyTenancyCrudClient``) so both apply the same wire conventions.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 
 def custom_save_body(
@@ -34,3 +35,21 @@ def custom_retrieve_body(
     if tags is not None:
         body["tags"] = dict(tags)
     return body
+
+
+def quote_path_segment(value: object) -> str:
+    """URL-encode a value for interpolation as a single URL path segment.
+
+    Memory ids are caller- or server-controlled strings; encoding keeps '?'
+    and '#' from breaking the request's query string and '..' segments from
+    traversing outside the memory route. Bare dot segments are
+    refused outright: quote() leaves dots untouched, so an id of exactly '.'
+    or '..' would survive encoding and collapse into a parent-path rewrite
+    when the URL is parsed.
+    """
+    s = str(value)
+    if not s or not s.strip():
+        raise ValueError(f"Invalid memory id: empty or blank {s!r}")
+    if s in (".", ".."):
+        raise ValueError(f"Invalid memory id: bare dot segment {s!r}")
+    return quote(s, safe="")

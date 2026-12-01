@@ -75,7 +75,14 @@ import {
 } from "./messages.js";
 import { WorkflowMessageCodec } from "./workflow_message.js";
 import type { PlatformCheckpointer } from "./platform_checkpointer.js";
-import { UnsupportedDurableGraphError } from "./platform_checkpointer.js";
+import {
+  DELTA_CHANNELS_CONFIG_KEY,
+  UnsupportedDurableGraphError,
+} from "./platform_checkpointer.js";
+import {
+  graphDeltaChannels,
+  type DeltaChannels,
+} from "./durable_delta_channels.js";
 
 const FRAMEWORK_INTERRUPT_REASON = "agent_interrupt";
 const DIRECT_INTERRUPT_ACTIVITY_NAME = "langgraph.interrupt";
@@ -411,6 +418,9 @@ export class DurableSession extends ExecutionSession {
   private readonly executionId: string;
   private readonly openerContent: string;
   private readonly resumeActivityIds: ReadonlySet<string>;
+  // Deep agents store their root conversation in a delta channel, which every
+  // published state snapshot has to restore.
+  private readonly deltaChannels: DeltaChannels;
   // One recorder per invocation, which is this session's lifetime: a stream
   // can resume a Send task's work in a later iteration than the one that
   // started the task, so the recorder must outlive each graph call.
@@ -442,6 +452,7 @@ export class DurableSession extends ExecutionSession {
     currentCancelledHistory()?.setInput(opener);
     rejectNodeRetryPolicies(graph);
     this.durableSubgraphs?.validate();
+    this.deltaChannels = graphDeltaChannels(graph);
     this.resumed = ctx.resume === true;
     if (this.resumed) {
       if (
@@ -486,9 +497,16 @@ export class DurableSession extends ExecutionSession {
             metadata: null,
           }
         : this.ctx;
+    const baseConfig = this.baseConfig();
     const config = {
-      ...this.baseConfig(),
+      ...baseConfig,
       durability: "sync",
+      configurable: {
+        ...(baseConfig.configurable ?? {}),
+        ...(Object.keys(this.deltaChannels).length > 0 && {
+          [DELTA_CHANNELS_CONFIG_KEY]: this.deltaChannels,
+        }),
+      },
     } as RunnableConfig;
     if (this.durableSubgraphs !== null) {
       config.callbacks = [
@@ -815,7 +833,10 @@ export class DurableSession extends ExecutionSession {
         "durable resume did not reconstruct its suspension frontier",
       );
     }
-    return this.checkpointer.completeExecution(this.attempt);
+    return this.checkpointer.completeExecution(
+      this.attempt,
+      this.deltaChannels,
+    );
   }
 
   async close(): Promise<void> {

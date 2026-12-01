@@ -195,6 +195,30 @@ class FakeClient:
         self._record("get_semantic", locals())
         return {"id": "s"}
 
+    def get_semantic_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        self._record("get_semantic_history", locals())
+        return {"entries": [], "count": 0, "next_cursor": None}
+
+    def get_procedural_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        self._record("get_procedural_history", locals())
+        return {"entries": [], "count": 0, "next_cursor": None}
+
     def create_episodic(
         self,
         *,

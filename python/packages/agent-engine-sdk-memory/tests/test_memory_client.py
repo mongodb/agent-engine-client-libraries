@@ -290,14 +290,155 @@ class TestSemanticMemory:
         assert result["label"] == "test"
 
     def test_get_semantic_not_found(self, mock_httpx_client):
-        mock_response = Mock()
-        mock_response.status_code = 404
-        mock_httpx_client.get.return_value = mock_response
+        mock_httpx_client.get.return_value = httpx.Response(
+            404, json={"detail": "Semantic memory not found: missing"}
+        )
 
         client = MemoryClient("http://localhost:8081")
         result = client.get_semantic(org_id="org1", project_id="proj1", label="missing")
 
         assert result is None
+
+    def test_get_semantic_history_by_id(self, mock_httpx_client):
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "entries": [
+                {
+                    "id": "old",
+                    "memory_lineage_id": "lineage",
+                    "version": 1,
+                    "is_latest": False,
+                }
+            ],
+            "count": 1,
+            "next_cursor": "next",
+        }
+        mock_httpx_client.get.return_value = mock_response
+
+        client = MemoryClient("http://localhost:8081")
+        result = client.get_semantic_history(
+            "org1", "proj1", "latest", user_id="user1", limit=10, cursor="prior"
+        )
+
+        url = mock_httpx_client.get.call_args.args[0]
+        assert url == "http://localhost:8081/api/v1/memory/semantic/latest/history"
+        assert mock_httpx_client.get.call_args.kwargs["params"] == {
+            "org_id": "org1",
+            "project_id": "proj1",
+            "user_id": "user1",
+            "limit": 10,
+            "cursor": "prior",
+        }
+        assert result is not None
+        assert result["entries"][0]["memory_lineage_id"] == "lineage"
+
+    def test_get_procedural_history_by_id(self, mock_httpx_client):
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "entries": [
+                {
+                    "id": "old",
+                    "memory_lineage_id": "lineage",
+                    "version": 1,
+                    "is_latest": False,
+                }
+            ],
+            "count": 1,
+            "next_cursor": "next",
+        }
+        mock_httpx_client.get.return_value = mock_response
+
+        client = MemoryClient("http://localhost:8081")
+        result = client.get_procedural_history(
+            "org1", "proj1", "latest", user_id="user1", limit=10, cursor="prior"
+        )
+
+        url = mock_httpx_client.get.call_args.args[0]
+        assert url == "http://localhost:8081/api/v1/memory/procedural/latest/history"
+        assert mock_httpx_client.get.call_args.kwargs["params"] == {
+            "org_id": "org1",
+            "project_id": "proj1",
+            "user_id": "user1",
+            "limit": 10,
+            "cursor": "prior",
+        }
+        assert result is not None
+        assert result["entries"][0]["memory_lineage_id"] == "lineage"
+
+    def test_get_semantic_history_missing_reference(self, mock_httpx_client):
+        mock_httpx_client.get.return_value = httpx.Response(
+            404, json={"detail": "Semantic memory not found"}
+        )
+        client = MemoryClient("http://localhost:8081")
+
+        assert client.get_semantic_history("org1", "proj1", "missing") is None
+
+    def test_get_procedural_history_missing_reference(self, mock_httpx_client):
+        mock_httpx_client.get.return_value = httpx.Response(
+            404, json={"detail": "Procedural memory not found"}
+        )
+        client = MemoryClient("http://localhost:8081")
+
+        assert client.get_procedural_history("org1", "proj1", "missing") is None
+
+    @pytest.mark.parametrize(
+        "method", ["get_semantic_history", "get_procedural_history"]
+    )
+    def test_history_router_404_raises_instead_of_returning_none(
+        self, mock_httpx_client, method
+    ):
+        from agent_engine_sdk_memory.errors import MemoryBadRequestError
+
+        mock_httpx_client.get.return_value = httpx.Response(
+            404, json={"detail": "Not Found"}
+        )
+        client = MemoryClient("http://localhost:8081")
+
+        with pytest.raises(MemoryBadRequestError, match="Not Found") as exc:
+            getattr(client, method)("org1", "proj1", "latest")
+        assert exc.value.status == 404
+
+    def test_get_semantic_history_preserves_service_failure(self, mock_httpx_client):
+        from agent_engine_sdk_memory.errors import MemoryBadRequestError
+
+        response = httpx.Response(400, json={"detail": "invalid cursor"})
+        mock_httpx_client.get.return_value = response
+        client = MemoryClient("http://localhost:8081")
+
+        with pytest.raises(MemoryBadRequestError, match="invalid cursor") as exc:
+            client.get_semantic_history("org1", "proj1", "latest", cursor="tampered")
+        assert exc.value.status == 400
+
+    def test_get_procedural_history_preserves_service_failure(self, mock_httpx_client):
+        from agent_engine_sdk_memory.errors import MemoryBadRequestError
+
+        response = httpx.Response(400, json={"detail": "invalid cursor"})
+        mock_httpx_client.get.return_value = response
+        client = MemoryClient("http://localhost:8081")
+
+        with pytest.raises(MemoryBadRequestError, match="invalid cursor") as exc:
+            client.get_procedural_history("org1", "proj1", "latest", cursor="tampered")
+        assert exc.value.status == 400
+
+    @pytest.mark.parametrize("memory_id", ["", "   ", ".", ".."])
+    def test_get_semantic_history_rejects_dot_segments(
+        self, mock_httpx_client, memory_id
+    ):
+        client = MemoryClient("http://localhost:8081")
+        with pytest.raises(ValueError):
+            client.get_semantic_history("org1", "proj1", memory_id)
+        mock_httpx_client.get.assert_not_called()
+
+    @pytest.mark.parametrize("memory_id", ["", "   ", ".", ".."])
+    def test_get_procedural_history_rejects_dot_segments(
+        self, mock_httpx_client, memory_id
+    ):
+        client = MemoryClient("http://localhost:8081")
+        with pytest.raises(ValueError):
+            client.get_procedural_history("org1", "proj1", memory_id)
+        mock_httpx_client.get.assert_not_called()
 
 
 class TestEpisodicMemory:

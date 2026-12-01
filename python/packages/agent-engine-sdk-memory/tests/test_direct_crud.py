@@ -260,3 +260,105 @@ def test_create_procedural_omits_metadata_when_absent():
     adapter.create_procedural(procedure="p", description="d", content="c", user_id="u")
     body = json.loads(rec.requests[-1].content)
     assert "metadata" not in body
+
+
+@pytest.mark.parametrize(
+    "base_path", ["/api/v1/memory", "/api/v1/projects/project/memory"]
+)
+def test_facade_history_reaches_scoped_transport(base_path):
+    from agent_engine_sdk_memory import Memory
+    from agent_engine_sdk_memory.protocol import MemoryRequestContext
+
+    page = {
+        "entries": [
+            {
+                "id": "old",
+                "memory_lineage_id": "lineage",
+                "version": 1,
+                "is_latest": False,
+            }
+        ],
+        "count": 1,
+        "next_cursor": "next",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=page)
+
+    transport = _HttpTransport(
+        base_url=BASE_URL, transport=httpx.MockTransport(handler)
+    )
+    client = _EmptyTenancyCrudClient(transport, base_path)
+    memory = Memory(runtime=object(), client=client).bind(
+        MemoryRequestContext(user_id="bound-user")
+    )
+    result = memory.get_semantic_history(
+        "latest?foreign", visibility="private", limit=2, cursor="opaque+cursor="
+    )
+    assert result == page
+    request = requests[0]
+    assert (
+        request.url.raw_path.split(b"?")[0]
+        == (base_path + "/semantic/latest%3Fforeign/history").encode()
+    )
+    assert dict(request.url.params) == {
+        "org_id": "",
+        "project_id": "",
+        "user_id": "bound-user",
+        "visibility": "private",
+        "limit": "2",
+        "cursor": "opaque+cursor=",
+    }
+
+
+@pytest.mark.parametrize(
+    "base_path", ["/api/v1/memory", "/api/v1/projects/project/memory"]
+)
+def test_facade_procedural_history_reaches_scoped_transport(base_path):
+    from agent_engine_sdk_memory import Memory
+    from agent_engine_sdk_memory.protocol import MemoryRequestContext
+
+    page = {
+        "entries": [
+            {
+                "id": "old",
+                "memory_lineage_id": "lineage",
+                "version": 1,
+                "is_latest": False,
+            }
+        ],
+        "count": 1,
+        "next_cursor": "next",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=page)
+
+    transport = _HttpTransport(
+        base_url=BASE_URL, transport=httpx.MockTransport(handler)
+    )
+    client = _EmptyTenancyCrudClient(transport, base_path)
+    memory = Memory(runtime=object(), client=client).bind(
+        MemoryRequestContext(user_id="bound-user")
+    )
+    result = memory.get_procedural_history(
+        "latest?foreign", visibility="private", limit=2, cursor="opaque+cursor="
+    )
+    assert result == page
+    request = requests[0]
+    assert (
+        request.url.raw_path.split(b"?")[0]
+        == (base_path + "/procedural/latest%3Fforeign/history").encode()
+    )
+    assert dict(request.url.params) == {
+        "org_id": "",
+        "project_id": "",
+        "user_id": "bound-user",
+        "visibility": "private",
+        "limit": "2",
+        "cursor": "opaque+cursor=",
+    }

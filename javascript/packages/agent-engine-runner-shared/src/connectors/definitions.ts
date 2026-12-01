@@ -740,6 +740,23 @@ function compileInputSchema(schema: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Accept only a bare `application/...` media type ending in one of
+ * `suffixes`. Parameters and whitespace are refused, so the value is safe as
+ * a header.
+ */
+function isVendorType(mediaType: string, suffixes = ["+json"]): boolean {
+  return (
+    mediaType.startsWith("application/") &&
+    suffixes.some((suffix) => mediaType.endsWith(suffix)) &&
+    ![...mediaType].some((character) => (character.codePointAt(0) ?? 0) <= 32)
+  );
+}
+
+// The executor returns response text, so Accept names only text formats:
+// vendor JSON, or vendor CSV such as Atlas's invoice export.
+const ACCEPT_SUFFIXES = ["+json", "+csv"];
+
 export const OperationSchema = z
   .object({
     name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
@@ -760,6 +777,7 @@ export const OperationSchema = z
       .enum(["json", "form", "multipart", "text", "binary"])
       .default("json"),
     content_type: z.string().nullable().optional(),
+    accept: z.string().nullable().optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -769,14 +787,16 @@ export const OperationSchema = z
     if (
       value.content_type !== undefined &&
       value.content_type !== null &&
-      (value.body_encoding !== "json" ||
-        !value.content_type.startsWith("application/") ||
-        !value.content_type.endsWith("+json") ||
-        [...value.content_type].some(
-          (character) => (character.codePointAt(0) ?? 0) <= 32,
-        ))
+      (value.body_encoding !== "json" || !isVendorType(value.content_type))
     ) {
       issue("content type must be a vendor application +json media type");
+    }
+    if (
+      value.accept !== undefined &&
+      value.accept !== null &&
+      !isVendorType(value.accept, ACCEPT_SUFFIXES)
+    ) {
+      issue("accept must be a vendor application +json or +csv media type");
     }
     if (
       !value.path.startsWith("/") ||

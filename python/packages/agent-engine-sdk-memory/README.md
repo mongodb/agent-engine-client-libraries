@@ -474,6 +474,13 @@ context = session.build_context(
 `bind(ctx)` returns a new handle scoped to `ctx` without mutating the original,
 so one `Memory` can serve many users and sessions concurrently.
 
+Use `session.get_semantic_history(memory_id)` or
+`session.get_procedural_history(memory_id)` to read retained predecessors of a
+current memory. Each page has `entries` plus `count` and `next_cursor`. Continue
+with the same memory ID and filters plus the returned cursor. Entries keep their
+lineage ID, version number and current-version flag. A missing or inaccessible
+reference returns `None`.
+
 `build_context` default sources. Omitted `enabled_sources` defaults to
 `episodic` and `semantic`; `stm`, `taxonomic`, and `procedural` require an
 explicit set.

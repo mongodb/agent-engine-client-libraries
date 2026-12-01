@@ -37,33 +37,80 @@ _NOT_PROVISIONED_CODES = {
 }
 
 
+def error_parts(resp: httpx.Response) -> tuple[str | None, str, str | None]:
+    """Return ``(code, message, response_text)`` from an error body.
+
+    The gateway puts ``code`` at the top level. A direct memory-server
+    ``HTTPException`` nests it under ``detail`` (``{"detail": {"code": ...}}``).
+    A string ``detail`` is FastAPI's message; a list there is a validation
+    error and stays raw JSON.
+    """
+    try:
+        parsed = resp.json()
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return None, resp.text, resp.text
+    body = cast("dict[str, Any]", parsed)
+    detail = body.get("detail")
+    nested: dict[str, Any] = (
+        cast("dict[str, Any]", detail) if isinstance(detail, dict) else {}
+    )
+    code = body.get("code") or nested.get("code") or None
+    if not isinstance(code, str) or not code:
+        code = None
+    message = (
+        body.get("error")
+        or body.get("message")
+        or nested.get("message")
+        or nested.get("error")
+        or (detail if isinstance(detail, str) else None)
+        or resp.text
+    )
+    if not isinstance(message, str) or not message:
+        message = resp.text
+    return code, message, None
+
+
+def is_missing_memory(resp: httpx.Response) -> bool:
+    """True when a 404 names a missing memory, not an unmatched route.
+
+    A domain miss is ``{"detail": "Semantic memory not found"}`` or
+    ``{"detail": "Semantic memory not found: <id>"}`` (same shape for the other
+    kinds) or a gateway envelope with ``code`` ``NOT_FOUND``. FastAPI's own
+    router 404 is exactly ``{"detail": "Not Found"}``, and an un-upgraded pod
+    answers history that way. That, a non-JSON body, and any other 404 are not
+    a missing memory: they must surface as an error.
+    """
+    if resp.status_code != 404:
+        return False
+    try:
+        parsed = resp.json()
+    except ValueError:
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    body = cast("dict[str, Any]", parsed)
+    code = body.get("code")
+    if code == "NOT_FOUND":
+        return True
+    detail = body.get("detail")
+    if isinstance(detail, dict):
+        nested = cast("dict[str, Any]", detail)
+        code = nested.get("code")
+        return isinstance(code, str) and code == "NOT_FOUND"
+    if not isinstance(detail, str):
+        return False
+    head = detail.lower().split(":", 1)[0].strip()
+    return head.endswith("memory not found")
+
+
 def raise_for_status(resp: httpx.Response) -> None:
     """Map a non-success response to a typed ``MemoryAPIError``."""
     if resp.is_success:
         return
 
-    try:
-        parsed = resp.json()
-    except ValueError:
-        parsed = None
-    if isinstance(parsed, dict):
-        body = cast("dict[str, Any]", parsed)
-        code = body.get("code") or None
-        # "detail" is FastAPI's convention and is what the memory server
-        # returns; without it a structured message surfaces as raw JSON. Only
-        # strings qualify — FastAPI validation errors put a list there.
-        detail = body.get("detail")
-        message = (
-            body.get("error")
-            or body.get("message")
-            or (detail if isinstance(detail, str) else None)
-            or resp.text
-        )
-        response_text = None
-    else:
-        code = None
-        message = resp.text
-        response_text = resp.text
+    code, message, response_text = error_parts(resp)
 
     status = resp.status_code
     if status in (401, 403):
@@ -181,13 +228,13 @@ class _HttpTransport:
         return resp
 
     def _get_optional(self, path: str, params: dict[str, Any]) -> httpx.Response | None:
-        """GET that returns ``None`` on 404 instead of raising.
+        """GET that returns ``None`` when the memory itself is missing.
 
-        Used by CRUD look-ups where a missing entry is a normal outcome
-        (get_semantic, get_taxonomic, get_procedural).
+        A router 404 (an un-upgraded pod, or a route the backend does not
+        have) is not a missing memory and still raises.
         """
         resp = self._request_with_retry("GET", path, params=params)
-        if resp.status_code == 404:
+        if is_missing_memory(resp):
             return None
         raise_for_status(resp)
         return resp

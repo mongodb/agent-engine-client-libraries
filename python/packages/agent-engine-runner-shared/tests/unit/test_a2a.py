@@ -254,6 +254,47 @@ class TestInvokeAgent:
             with pytest.raises(httpx.HTTPStatusError):
                 client.invoke_agent(agent_id="ws-target", message="hello")
 
+    def test_guardrail_block_returns_failed_result_with_code_and_rule(self):
+        client = AgentToAgent(oe_url="http://test:8000")
+        blocked = httpx.Response(
+            422,
+            json={
+                "error": "the request contains data that a PII guardrail rule blocks",
+                "code": "GUARDRAIL_BLOCKED",
+                "rule_id": "rule-1",
+            },
+            request=httpx.Request("POST", "http://test:8000/a2a/invoke"),
+        )
+
+        with patch.object(client, "_ensure_client") as mock_ensure:
+            mock_http = MagicMock()
+            mock_http.post.return_value = blocked
+            mock_ensure.return_value = mock_http
+
+            result = client.invoke_agent(agent_id="ws-target", message="jane@example.com")
+
+        assert result.status == "failed"
+        assert result.error == (
+            "the request contains data that a PII guardrail rule blocks"
+            " (GUARDRAIL_BLOCKED, rule rule-1)"
+        )
+
+    def test_other_422_still_raises(self):
+        client = AgentToAgent(oe_url="http://test:8000")
+        invalid = httpx.Response(
+            422,
+            json={"error": "bad request", "code": "INVALID_REQUEST"},
+            request=httpx.Request("POST", "http://test:8000/a2a/invoke"),
+        )
+
+        with patch.object(client, "_ensure_client") as mock_ensure:
+            mock_http = MagicMock()
+            mock_http.post.return_value = invalid
+            mock_ensure.return_value = mock_http
+
+            with pytest.raises(httpx.HTTPStatusError):
+                client.invoke_agent(agent_id="ws-target", message="hello")
+
     def test_sends_custom_headers(self):
         client = AgentToAgent(oe_url="http://test:8000")
         mock_resp = MagicMock()

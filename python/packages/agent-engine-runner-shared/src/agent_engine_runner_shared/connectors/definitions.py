@@ -428,6 +428,23 @@ def _param_schema_ok(schema: Any, *, allow_object: bool, allow_array: bool) -> b
     )
 
 
+def _is_vendor_type(media_type: str, suffixes: tuple[str, ...] = ("+json",)) -> bool:
+    """Accept only a bare ``application/...`` media type with one of ``suffixes``.
+
+    Parameters and whitespace are refused, so the value is safe as a header.
+    """
+    return (
+        media_type.startswith("application/")
+        and media_type.endswith(suffixes)
+        and not any(ord(character) <= 32 for character in media_type)
+    )
+
+
+# The executor returns response text, so Accept names only text formats:
+# vendor JSON, or vendor CSV such as Atlas's invoice export.
+ACCEPT_SUFFIXES = ("+json", "+csv")
+
+
 class Operation(_Model):
     name: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$", description="Registered tool name")
     description: str = Field(default="", description="Tool description")
@@ -443,17 +460,20 @@ class Operation(_Model):
     content_type: str | None = Field(
         default=None, description="Exact JSON request media type when vendor-specific"
     )
+    accept: str | None = Field(
+        default=None,
+        description="Vendor JSON or CSV media type the success response declares, sent as Accept",
+    )
 
     @model_validator(mode="after")
     def validate_operation(self) -> Self:
         """Keep schema, argument placement, and HTTP serialization mutually consistent."""
         if self.content_type is not None and (
-            self.body_encoding != "json"
-            or not self.content_type.startswith("application/")
-            or not self.content_type.endswith("+json")
-            or any(ord(character) <= 32 for character in self.content_type)
+            self.body_encoding != "json" or not _is_vendor_type(self.content_type)
         ):
             raise ValueError("content type must be a vendor application +json media type")
+        if self.accept is not None and not _is_vendor_type(self.accept, ACCEPT_SUFFIXES):
+            raise ValueError("accept must be a vendor application +json or +csv media type")
         if (
             not self.path.startswith("/")
             or self.path.startswith("//")

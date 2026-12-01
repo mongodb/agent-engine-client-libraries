@@ -9,11 +9,17 @@ operation-level ``servers`` because the connector has one authoritative base URL
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Literal, cast
 
 from pydantic import ValidationError
 
-from agent_engine_runner_shared.connectors.definitions import Operation, ToolDefinitions
+from agent_engine_runner_shared.connectors.definitions import (
+    ACCEPT_SUFFIXES,
+    Operation,
+    ToolDefinitions,
+    _is_vendor_type,
+)
 from agent_engine_runner_shared.connectors.generate.naming import (
     _assign_tool_names,
     _operation_raw_name,
@@ -36,6 +42,7 @@ from agent_engine_runner_shared.connectors.generate.spec import (
 
 _METHODS = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")
 _UNSUPPORTED_METHODS = ("TRACE",)
+_SUCCESS_STATUS = re.compile(r"2(?:[0-9]{2}|XX)")
 
 
 def _default_base_url(document: _SpecDocument, provenance: str) -> str | None:
@@ -175,6 +182,57 @@ def _operation_credentials_conflict(operation: Operation, auth: dict[str, Any] |
     return bool(parameters & _credential_parameters(auth))
 
 
+def _response_accept(
+    root: dict[str, Any], operation: dict[str, Any], where: str, content_type: str | None
+) -> str | None:
+    """Choose the vendor media type to send as Accept, or ``None`` for no header.
+
+    Versioned APIs such as Atlas Admin name each operation's version in vendor
+    media types and refuse a request whose Accept names another version, so a
+    connector cannot use one Accept for every operation. The first 2xx response
+    that declares content decides. Plain ``application/json`` needs no header,
+    and the request's own vendor type wins when the response declares it too,
+    because such APIs require the two to match. Vendor JSON is preferred over
+    vendor CSV; other formats are not text the executor can return. Anything
+    unreadable leaves the header unset, as before this field existed, instead
+    of skipping the operation.
+    """
+    responses = operation.get("responses")
+    if not isinstance(responses, dict):
+        return None
+    success = sorted(
+        (
+            (str(status), response)
+            for status, response in responses.items()
+            if _SUCCESS_STATUS.fullmatch(str(status))
+        ),
+        key=lambda entry: entry[0],
+    )
+    for _, response in success:
+        if not isinstance(response, dict):
+            continue
+        try:
+            content = _resolve_reference_object(response, root, where).get("content")
+        except GenerateError:
+            return None
+        if not isinstance(content, dict):
+            continue
+        if "application/json" in content:
+            return None
+        vendor = sorted(
+            (
+                kind
+                for kind in content
+                if isinstance(kind, str) and _is_vendor_type(kind, ACCEPT_SUFFIXES)
+            ),
+            key=lambda kind: (not kind.endswith("+json"), kind),  # JSON before CSV
+        )
+        if content_type in vendor:
+            return content_type
+        return vendor[0] if vendor else None
+    return None
+
+
 def _build_operation(
     root: dict[str, Any],
     item: dict[str, Any],
@@ -218,6 +276,7 @@ def _build_operation(
                 Literal["json", "form", "multipart", "text", "binary"], body_encoding
             ),
             content_type=content_type,
+            accept=_response_accept(root, operation, where, content_type),
         )
     except ValidationError as exc:
         raise _generate_error(exc, where) from exc

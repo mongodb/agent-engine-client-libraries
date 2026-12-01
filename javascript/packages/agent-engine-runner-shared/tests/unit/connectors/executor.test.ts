@@ -11,6 +11,7 @@ import {
 } from "../../../src/connectors/executor.js";
 import {
   loadToolDefs,
+  ToolDefinitionsSchema,
   type Operation,
   type ToolDefinitions,
 } from "../../../src/connectors/index.js";
@@ -99,6 +100,56 @@ describe("ConnectorExecutor", () => {
     expect(new TextDecoder().decode(calls.requests[1]?.body)).toBe(
       '{"body":"Hello"}',
     );
+  });
+
+  it("sends each operation's Accept unless tool.yaml sets one", async () => {
+    // Versioned APIs such as Atlas refuse an Accept naming another
+    // operation's version; a catalog generated before the field existed
+    // sends no Accept.
+    const accepts = async (value: ToolDefinitions): Promise<string[]> => {
+      const calls = transport(async () => response(200, "ok"));
+      // Parse as a loaded catalog would, so the schema must keep `accept`.
+      const executor = new ConnectorExecutor(
+        ToolDefinitionsSchema.parse(value),
+        {
+          transport: calls.transport,
+        },
+      );
+      await execute(executor, "jiradc_getComments", { issueIdOrKey: "D-1" });
+      await execute(executor, "jiradc_addComment", {
+        issueIdOrKey: "D-1",
+        body: "hi",
+      });
+      // Header names keep the case they were set in; Accept is matched
+      // case-insensitively, so collect every spelling.
+      return calls.requests.map((request) =>
+        Object.entries(request.headers)
+          .filter(([name]) => name.toLowerCase() === "accept")
+          .map(([, value]) => value)
+          .join(", "),
+      );
+    };
+    const versioned = definitions();
+    const [get, add] = versioned.tools as [Operation, Operation];
+    get.accept = "application/vnd.atlas.2023-01-01+csv";
+    add.accept = "application/vnd.atlas.2024-10-23+json";
+    add.content_type = "application/vnd.atlas.2024-10-23+json";
+    await expect(accepts(versioned)).resolves.toEqual([
+      "application/vnd.atlas.2023-01-01+csv",
+      "application/vnd.atlas.2024-10-23+json",
+    ]);
+
+    const authored = structuredClone(versioned);
+    authored.auth = {
+      ...authored.auth,
+      headers: { ACCEPT: "application/vnd.atlas.2023-01-01+json" },
+    } as ToolDefinitions["auth"];
+    await expect(accepts(authored)).resolves.toEqual([
+      "application/vnd.atlas.2023-01-01+json",
+      "application/vnd.atlas.2023-01-01+json",
+    ]);
+
+    await expect(accepts(definitions())).resolves.toEqual(["", ""]);
   });
 
   it("rejects an unknown tool and invalid arguments before I/O", async () => {

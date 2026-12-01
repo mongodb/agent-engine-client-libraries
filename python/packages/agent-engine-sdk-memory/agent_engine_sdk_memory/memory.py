@@ -637,6 +637,52 @@ class Memory:
             visibility=visibility,
         )
 
+    def get_semantic_history(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read a bounded predecessor page using this handle's resolved identity.
+
+        Continue with next_cursor and the same reference and filters. A missing
+        or inaccessible reference returns None.
+        """
+        resolved = self._resolve(user_id=user_id, visibility=visibility)
+        return self._require_client().get_semantic_history(
+            memory_id=memory_id,
+            user_id=resolved["user_id"],
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def get_procedural_history(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read a bounded predecessor page using this handle's resolved identity.
+
+        Continue with next_cursor and the same reference and filters. A missing
+        or inaccessible reference returns None.
+        """
+        resolved = self._resolve(user_id=user_id, visibility=visibility)
+        return self._require_client().get_procedural_history(
+            memory_id=memory_id,
+            user_id=resolved["user_id"],
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
     # =========================================================================
     # Episodic memory
     # =========================================================================

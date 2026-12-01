@@ -8,8 +8,10 @@ import {
   interrupt,
   MemorySaver,
   MessagesAnnotation,
+  MessagesDeltaValue,
   START,
   StateGraph,
+  StateSchema,
 } from "@langchain/langgraph";
 import {
   AttemptContextSchema,
@@ -212,6 +214,66 @@ describe("wrapSessionForkUpdateState — durable sessions", () => {
       expect("source_message" in (messages[0] ?? {})).toBe(replayMode);
     },
   );
+
+  it("forks the conversation of a step that stores messages as deltas", async () => {
+    // A delta channel lives in the step's writes, not in channel_values, so
+    // the fork has to rebuild it or submit a conversation-less snapshot that
+    // OE rejects against the committed step marker.
+    const fake = clients();
+    const saver = new PlatformCheckpointer({
+      native: null,
+      clientFactory: fake.factory,
+    });
+    const deltaGraph = new StateGraph(
+      new StateSchema({ messages: MessagesDeltaValue }),
+    )
+      .addNode("respond", () => ({}))
+      .addEdge(START, "respond")
+      .addEdge("respond", END)
+      .compile({ checkpointer: saver as never });
+    // The fork wrapper is installed by the agent that owns the graph.
+    new LangGraphBaseAgent(deltaGraph as never);
+    const stub = stubFetch();
+
+    await inDurableAttempt(async () => {
+      // The step that produced the message: its delta channel lives only in
+      // the writes recorded against the checkpoint the step ran on.
+      await saver.put(
+        callerConfig(),
+        { ...emptyCheckpoint(), id: "step-0" },
+        { source: "input", step: 0, parents: {} },
+        {},
+      );
+      await saver.putWrites(
+        { configurable: { thread_id: "session", checkpoint_id: "step-0" } },
+        [
+          [
+            "messages",
+            [new AIMessage({ content: "reply", id: "assistant-1" })],
+          ],
+        ],
+        "task-1",
+      );
+      await saver.put(
+        { configurable: { thread_id: "session", checkpoint_id: "step-0" } },
+        {
+          ...emptyCheckpoint(),
+          id: "step-1",
+          channel_versions: { messages: 1 },
+        },
+        { source: "loop", step: 1, parents: {} },
+        {},
+      );
+      await deltaGraph.updateState(callerConfig(), null);
+    });
+
+    const state = branchRequests(stub.calls)[0]?.body["state"] as
+      | Record<string, unknown>
+      | undefined;
+    const messages = state?.["messages"] as Array<Record<string, unknown>>;
+    expect(messages).toHaveLength(1);
+    expect(JSON.stringify(messages[0])).toContain("reply");
+  });
 
   it("reuses the branch for a repeated fork of the same step", async () => {
     const fake = clients();

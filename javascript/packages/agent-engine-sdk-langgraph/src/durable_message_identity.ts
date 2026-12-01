@@ -16,6 +16,7 @@ import {
 import {
   Overwrite,
   isCommand,
+  messagesDeltaReducer,
   messagesStateReducer,
   type Command,
   type CompiledStateGraph,
@@ -148,7 +149,7 @@ function withDurableMessageIdentity(
 type CompiledNode = { bound: Runnable<unknown, unknown> };
 type GraphWithNodes = {
   nodes?: Record<string, CompiledNode>;
-  channels?: Record<string, { operator?: unknown }>;
+  channels?: Record<string, { operator?: unknown; reducer?: unknown }>;
   getSubgraphs?: (
     namespace?: string,
     recurse?: boolean,
@@ -177,7 +178,11 @@ export function installDurableMessageIdentity(
       Object.entries(channels ?? {})
         .filter(
           ([name, channel]) =>
-            name !== "__root__" && channel.operator === messagesStateReducer,
+            name !== "__root__" &&
+            // Deep agents keep `messages` in a delta channel, which names its
+            // reducer instead of an operator.
+            (channel.operator === messagesStateReducer ||
+              channel.reducer === messagesDeltaReducer),
         )
         .map(([name]) => name),
     );

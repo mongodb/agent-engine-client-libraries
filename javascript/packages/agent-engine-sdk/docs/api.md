@@ -40,7 +40,9 @@
     - [fetchTaxonomicMemories()](#api-fetchtaxonomicmemories)
     - [getDistinctDomains()](#api-getdistinctdomains)
     - [getProcedural()](#api-getprocedural)
+    - [getProceduralHistory()](#api-getproceduralhistory)
     - [getSemantic()](#api-getsemantic)
+    - [getSemanticHistory()](#api-getsemantichistory)
     - [getTaxonomic()](#api-gettaxonomic)
     - [listEpisodic()](#api-listepisodic)
     - [retrieveCustom()](#api-retrievecustom)
@@ -102,9 +104,11 @@
   - [MemoryRouteStyle](#api-memoryroutestyle)
   - [MemorySource](#api-memorysource)
   - [ModelType](#api-modeltype)
+  - [ProceduralHistoryPage](#api-proceduralhistorypage)
   - [PromoteSnapshotResult](#api-promotesnapshotresult)
   - [RetrievedCustomMemory](#api-retrievedcustommemory)
   - [Role](#api-role)
+  - [SemanticHistoryPage](#api-semantichistorypage)
   - [SessionMessage](#api-sessionmessage)
   - [SessionMessagesResponse](#api-sessionmessagesresponse)
   - [SessionsSummaryResponse](#api-sessionssummaryresponse)
@@ -154,8 +158,10 @@
   - [MessageSchema](#api-messageschema)
   - [ModelType](#api-modeltype-1)
   - [ModelTypeSchema](#api-modeltypeschema)
+  - [ProceduralHistoryPageSchema](#api-proceduralhistorypageschema)
   - [PromoteSnapshotResultSchema](#api-promotesnapshotresultschema)
   - [RetrievedCustomMemorySchema](#api-retrievedcustommemoryschema)
+  - [SemanticHistoryPageSchema](#api-semantichistorypageschema)
   - [SessionMessageSchema](#api-sessionmessageschema)
   - [SessionMessagesResponseSchema](#api-sessionmessagesresponseschema)
   - [SessionsSummaryResponseSchema](#api-sessionssummaryresponseschema)
@@ -1385,6 +1391,46 @@ getProcedural(params): Promise<unknown>;
 
 `Promise`\<`unknown`\>
 
+<a id="api-getproceduralhistory"></a>
+
+##### getProceduralHistory()
+
+```ts
+getProceduralHistory(params): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `params` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `orgId`: `string`; `projectId`: `string`; `signal?`: `AbortSignal`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `params.cursor?` | `string` \| `null` |
+| `params.limit?` | `number` |
+| `params.memoryId` | `string` |
+| `params.orgId` | `string` |
+| `params.projectId` | `string` |
+| `params.signal?` | `AbortSignal` |
+| `params.userId?` | `string` \| `null` |
+| `params.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
+
 <a id="api-getsemantic"></a>
 
 ##### getSemantic()
@@ -1409,6 +1455,50 @@ getSemantic(params): Promise<unknown>;
 **Returns**
 
 `Promise`\<`unknown`\>
+
+<a id="api-getsemantichistory"></a>
+
+##### getSemanticHistory()
+
+```ts
+getSemanticHistory(params): Promise<
+  | {
+[key: string]: unknown;
+  count: number;
+  entries: object[];
+  next_cursor: string | null;
+}
+| null>;
+```
+
+Read a bounded page of predecessors for a latest semantic memory reference.
+Continue with the returned cursor and the same reference and scope.
+A missing or inaccessible reference returns null.
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `params` | \{ `cursor?`: `string` \| `null`; `limit?`: `number`; `memoryId`: `string`; `orgId`: `string`; `projectId`: `string`; `signal?`: `AbortSignal`; `userId?`: `string` \| `null`; `visibility?`: `string` \| `null`; \} |
+| `params.cursor?` | `string` \| `null` |
+| `params.limit?` | `number` |
+| `params.memoryId` | `string` |
+| `params.orgId` | `string` |
+| `params.projectId` | `string` |
+| `params.signal?` | `AbortSignal` |
+| `params.userId?` | `string` \| `null` |
+| `params.visibility?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<
+  \| \{
+\[`key`: `string`\]: `unknown`;
+  `count`: `number`;
+  `entries`: `object`[];
+  `next_cursor`: `string` \| `null`;
+\}
+  \| `null`\>
 
 <a id="api-gettaxonomic"></a>
 
@@ -2524,6 +2614,16 @@ type ModelType = z.infer<typeof ModelTypeSchema>;
 
 ***
 
+<a id="api-proceduralhistorypage"></a>
+
+### ProceduralHistoryPage
+
+```ts
+type ProceduralHistoryPage = z.infer<typeof ProceduralHistoryPageSchema>;
+```
+
+***
+
 <a id="api-promotesnapshotresult"></a>
 
 ### PromoteSnapshotResult
@@ -2553,6 +2653,16 @@ type Role = "user" | "assistant" | "tool" | "system";
 ```
 
 @mongodb-js/agent-engine-sdk — Core TypeScript protocols and models for MongoDB Agent Engine.
+
+***
+
+<a id="api-semantichistorypage"></a>
+
+### SemanticHistoryPage
+
+```ts
+type SemanticHistoryPage = z.infer<typeof SemanticHistoryPageSchema>;
+```
 
 ***
 
@@ -3546,6 +3656,25 @@ const ModelTypeSchema: ZodEnum<{
 
 ***
 
+<a id="api-proceduralhistorypageschema"></a>
+
+### ProceduralHistoryPageSchema
+
+```ts
+const ProceduralHistoryPageSchema: ZodObject<{
+  count: ZodNumber;
+  entries: ZodArray<ZodObject<{
+     id: ZodString;
+     is_latest: ZodBoolean;
+     memory_lineage_id: ZodString;
+     version: ZodNumber;
+  }, $loose>>;
+  next_cursor: ZodNullable<ZodString>;
+}, $loose> = SemanticHistoryPageSchema;
+```
+
+***
+
 <a id="api-promotesnapshotresultschema"></a>
 
 ### PromoteSnapshotResultSchema
@@ -3577,6 +3706,25 @@ const RetrievedCustomMemorySchema: ZodObject<{
   type: ZodString;
   user_id: ZodOptional<ZodNullable<ZodString>>;
 }, $strip>;
+```
+
+***
+
+<a id="api-semantichistorypageschema"></a>
+
+### SemanticHistoryPageSchema
+
+```ts
+const SemanticHistoryPageSchema: ZodObject<{
+  count: ZodNumber;
+  entries: ZodArray<ZodObject<{
+     id: ZodString;
+     is_latest: ZodBoolean;
+     memory_lineage_id: ZodString;
+     version: ZodNumber;
+  }, $loose>>;
+  next_cursor: ZodNullable<ZodString>;
+}, $loose>;
 ```
 
 ***

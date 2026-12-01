@@ -481,6 +481,40 @@ class AppBoundCrudClient:
             visibility=visibility,
         )
 
+    def get_semantic_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        return self._runtime.get_semantic_history(
+            memory_id=memory_id,
+            user_id=user_id,
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def get_procedural_history(
+        self,
+        *,
+        memory_id: str,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        return self._runtime.get_procedural_history(
+            memory_id=memory_id,
+            user_id=user_id,
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
     def create_episodic(
         self,
         *,

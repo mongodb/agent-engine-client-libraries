@@ -32,6 +32,8 @@ export type {
   RetrievedCustomMemory,
   CustomMemoryRetrieveResult,
   MemoryChunk,
+  SemanticHistoryPage,
+  ProceduralHistoryPage,
   ContextMetadata,
   ContextResponse,
 } from "./models.js";

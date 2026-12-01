@@ -9,6 +9,8 @@
     * [save\_semantic](#agent_engine_sdk_memory.memory.Memory.save_semantic)
     * [search\_semantic](#agent_engine_sdk_memory.memory.Memory.search_semantic)
     * [get\_semantic](#agent_engine_sdk_memory.memory.Memory.get_semantic)
+    * [get\_semantic\_history](#agent_engine_sdk_memory.memory.Memory.get_semantic_history)
+    * [get\_procedural\_history](#agent_engine_sdk_memory.memory.Memory.get_procedural_history)
     * [save\_episode](#agent_engine_sdk_memory.memory.Memory.save_episode)
     * [search\_episodes](#agent_engine_sdk_memory.memory.Memory.search_episodes)
     * [list\_episodes](#agent_engine_sdk_memory.memory.Memory.list_episodes)
@@ -291,6 +293,42 @@ Get a semantic memory by label.
 **Raises**:
 
 - `MemoryNotSupportedError` - If this handle has no CRUD client configured.
+
+<a id="agent_engine_sdk_memory.memory.Memory.get_semantic_history"></a>
+
+#### get\_semantic\_history
+
+```python
+def get_semantic_history(memory_id: str,
+                         *,
+                         user_id: str | None = None,
+                         visibility: str | None = None,
+                         limit: int | None = None,
+                         cursor: str | None = None) -> dict[str, Any] | None
+```
+
+Read a bounded predecessor page using this handle's resolved identity.
+
+Continue with next_cursor and the same reference and filters. A missing
+or inaccessible reference returns None.
+
+<a id="agent_engine_sdk_memory.memory.Memory.get_procedural_history"></a>
+
+#### get\_procedural\_history
+
+```python
+def get_procedural_history(memory_id: str,
+                           *,
+                           user_id: str | None = None,
+                           visibility: str | None = None,
+                           limit: int | None = None,
+                           cursor: str | None = None) -> dict[str, Any] | None
+```
+
+Read a bounded predecessor page using this handle's resolved identity.
+
+Continue with next_cursor and the same reference and filters. A missing
+or inaccessible reference returns None.
 
 <a id="agent_engine_sdk_memory.memory.Memory.save_episode"></a>
 

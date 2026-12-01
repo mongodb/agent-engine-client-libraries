@@ -16,6 +16,8 @@ import {
   CustomMemorySaveResultSchema,
   DeleteResultSchema,
   MemoryChunkSchema,
+  SemanticHistoryPageSchema,
+  ProceduralHistoryPageSchema,
   WriteTurnResultSchema,
 } from "../api/v1/memory.js";
 import type {
@@ -28,6 +30,8 @@ import type {
   CustomMemorySaveResult,
   DeleteResult,
   MemoryChunk,
+  SemanticHistoryPage,
+  ProceduralHistoryPage,
   WriteTurnResult,
 } from "../api/v1/memory.js";
 
@@ -60,6 +64,9 @@ function requirePositiveMaxTokens(maxTokens: number | undefined): void {
  * request.
  */
 function encodeIdSegment(id: string): string {
+  if (!id || !id.trim()) {
+    throw new Error(`Invalid memory id: empty or blank ${JSON.stringify(id)}`);
+  }
   if (id === "." || id === "..") {
     throw new Error(
       `Invalid memory id: bare dot segment ${JSON.stringify(id)}`,
@@ -103,6 +110,37 @@ export class MemoryHttpError extends Error {
     super(`HTTP ${status}: ${responseText}`);
     this.name = "MemoryHttpError";
   }
+}
+
+/**
+ * True when a 404 names a missing memory, not an unmatched route.
+ *
+ * A domain miss is `{"detail": "Semantic memory not found: ..."}` (or the same
+ * shape for another kind) or a gateway envelope with `code` `NOT_FOUND`.
+ * FastAPI's own router 404 is exactly `{"detail": "Not Found"}`, and an
+ * un-upgraded pod answers history that way. That, a non-JSON body, and any
+ * other 404 are not a missing memory: they must surface as an error.
+ */
+function isMissingMemory(status: number, responseText: string): boolean {
+  if (status !== 404) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(responseText);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return false;
+  }
+  const body = parsed as Record<string, unknown>;
+  if (body.code === "NOT_FOUND") return true;
+  const detail = body.detail;
+  if (detail !== null && typeof detail === "object" && !Array.isArray(detail)) {
+    return (detail as Record<string, unknown>).code === "NOT_FOUND";
+  }
+  if (typeof detail !== "string") return false;
+  const head = detail.toLowerCase().split(":", 1)[0].trim();
+  return head.endsWith("memory not found");
 }
 
 /** 5xx statuses worth retrying — transient gateway/proxy failures. */
@@ -293,10 +331,9 @@ export class MemoryClient {
   }
 
   /**
-   * Like `request`, but returns `null` on a 404 instead of throwing. Mirrors
-   * Python's `if resp.status_code == 404: return None` on the list/lookup GETs
-   * (`get_semantic`, `get_taxonomic`, `get_procedural`), so a not-found lookup
-   * resolves to `null` rather than surfacing as an HTTP error.
+   * Like `request`, but returns `null` when the memory itself is missing.
+   * A router 404 (an un-upgraded pod, or a route the backend does not have)
+   * is not a missing memory and still throws.
    */
   private async requestOrNull<T>(
     method: string,
@@ -310,8 +347,11 @@ export class MemoryClient {
       this.buildUrl(path, params),
       this.buildInit(method, body, signal),
     );
-    if (resp.status === 404) return null;
-    if (!resp.ok) throw new MemoryHttpError(resp.status, await resp.text());
+    if (!resp.ok) {
+      const text = await resp.text();
+      if (isMissingMemory(resp.status, text)) return null;
+      throw new MemoryHttpError(resp.status, text);
+    }
     return schema.parse(await resp.json());
   }
 
@@ -528,8 +568,11 @@ export class MemoryClient {
         idUrl,
         this.buildInit("GET", undefined, params.signal),
       );
-      if (resp.status === 404) return null;
-      if (!resp.ok) throw new MemoryHttpError(resp.status, await resp.text());
+      if (!resp.ok) {
+        const text = await resp.text();
+        if (isMissingMemory(resp.status, text)) return null;
+        throw new MemoryHttpError(resp.status, text);
+      }
       return (await resp.json()) as unknown;
     }
 
@@ -550,6 +593,67 @@ export class MemoryClient {
     );
     if (data == null) return null;
     return data.entries.length > 0 ? data.entries[0] : null;
+  }
+
+  /**
+   * Read a bounded page of predecessors for a latest semantic memory reference.
+   * Continue with the returned cursor and the same reference and scope.
+   * A missing or inaccessible reference returns null.
+   */
+  async getSemanticHistory(params: {
+    orgId: string;
+    projectId: string;
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<SemanticHistoryPage | null> {
+    const query: Record<string, string> = {
+      org_id: params.orgId,
+      project_id: params.projectId,
+    };
+    if (params.userId != null) query["user_id"] = params.userId;
+    if (params.visibility != null) query["visibility"] = params.visibility;
+    if (params.limit != null) query["limit"] = String(params.limit);
+    if (params.cursor != null) query["cursor"] = params.cursor;
+    return this.requestOrNull(
+      "GET",
+      `/semantic/${encodeIdSegment(params.memoryId)}/history`,
+      SemanticHistoryPageSchema,
+      undefined,
+      query,
+      params.signal,
+    );
+  }
+
+  async getProceduralHistory(params: {
+    orgId: string;
+    projectId: string;
+    memoryId: string;
+    userId?: string | null;
+    visibility?: string | null;
+    limit?: number;
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<ProceduralHistoryPage | null> {
+    const query: Record<string, string> = {
+      org_id: params.orgId,
+      project_id: params.projectId,
+    };
+    if (params.userId != null) query["user_id"] = params.userId;
+    if (params.visibility != null) query["visibility"] = params.visibility;
+    if (params.limit != null) query["limit"] = String(params.limit);
+    if (params.cursor != null) query["cursor"] = params.cursor;
+    return this.requestOrNull(
+      "GET",
+      `/procedural/${encodeIdSegment(params.memoryId)}/history`,
+      ProceduralHistoryPageSchema,
+      undefined,
+      query,
+      params.signal,
+    );
   }
 
   async updateSemantic(params: {
@@ -910,8 +1014,11 @@ export class MemoryClient {
         idUrl,
         this.buildInit("GET", undefined, params.signal),
       );
-      if (resp.status === 404) return null;
-      if (!resp.ok) throw new MemoryHttpError(resp.status, await resp.text());
+      if (!resp.ok) {
+        const text = await resp.text();
+        if (isMissingMemory(resp.status, text)) return null;
+        throw new MemoryHttpError(resp.status, text);
+      }
       return (await resp.json()) as unknown;
     }
 

@@ -919,6 +919,46 @@ class TenantRuntime:
             visibility=visibility,
         )
 
+    def get_semantic_history(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read predecessors through the existing scoped memory client."""
+        return self._require_memory_engine().get_semantic_history(
+            org_id=self.org_id,
+            project_id=self.project_id,
+            memory_id=memory_id,
+            user_id=user_id,
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def get_procedural_history(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        visibility: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read predecessors through the existing scoped memory client."""
+        return self._require_memory_engine().get_procedural_history(
+            org_id=self.org_id,
+            project_id=self.project_id,
+            memory_id=memory_id,
+            user_id=user_id,
+            visibility=visibility,
+            limit=limit,
+            cursor=cursor,
+        )
+
     # =========================================================================
     # Taxonomic Memory API
     # =========================================================================

@@ -16,6 +16,7 @@ from agent_engine_sdk_memory._client import MemoryClient
 from agent_engine_sdk_memory.errors import (
     MemoryAPIError,
     MemoryAuthError,
+    MemoryBadRequestError,
     MemoryConnectionError,
     MemoryNotProvisionedError,
     MemoryServerError,
@@ -29,6 +30,7 @@ EXPLICIT_CALLS: list[tuple[str, dict[str, Any]]] = [
     ("save_semantic", {"text": "t", "label": "l", "user_id": "u"}),
     ("search_semantic", {"query": "q"}),
     ("get_semantic", {"label": "l"}),
+    ("get_semantic_history", {"memory_id": "m"}),
     ("create_taxonomic", {"domain": "d", "term": "t", "definition": "x", "user_id": "u"}),
     ("search_taxonomic", {"query": "q"}),
     ("get_taxonomic_term", {"domain": "d", "term": "t"}),
@@ -38,6 +40,7 @@ EXPLICIT_CALLS: list[tuple[str, dict[str, Any]]] = [
     ("list_episodes", {}),
     ("discover_procedures", {"query": "q"}),
     ("get_procedure", {"procedure_name": "p"}),
+    ("get_procedural_history", {"memory_id": "m"}),
     ("save_procedure", {"procedure": "p", "description": "d", "content": "c", "user_id": "u"}),
 ]
 
@@ -58,6 +61,11 @@ FAILURES: list[tuple[str, Callable[[httpx.Request], httpx.Response], type[Memory
     ("unreachable", _unreachable, MemoryConnectionError),
     ("malformed body", lambda _: httpx.Response(200, text="<html>proxy</html>"), MemoryServerError),
     ("wrong-shape body", lambda _: httpx.Response(200, json=["unexpected"]), MemoryServerError),
+    (
+        "unmatched route",
+        lambda _: httpx.Response(404, json={"detail": "Not Found"}),
+        MemoryBadRequestError,
+    ),
 ]
 
 # (runtime method, its arguments, the memory client method that finds nothing)
@@ -100,12 +108,16 @@ def test_failed_call_raises_the_typed_error(
     ("method", "kwargs"),
     [
         ("get_semantic", {"label": "l"}),
+        ("get_semantic_history", {"memory_id": "m"}),
         ("get_taxonomic_term", {"domain": "d", "term": "t"}),
         ("get_procedure", {"procedure_name": "p"}),
+        ("get_procedural_history", {"memory_id": "m"}),
     ],
 )
 def test_lookup_of_a_missing_record_returns_none(method: str, kwargs: dict[str, Any]) -> None:
-    runtime = _client_runtime(lambda _: httpx.Response(404, json={"detail": "not found"}))
+    runtime = _client_runtime(
+        lambda _: httpx.Response(404, json={"detail": "Semantic memory not found"})
+    )
 
     assert getattr(runtime, method)(**kwargs) is None
 

@@ -111,7 +111,10 @@ response chunks and retry waits. Every request
 uses its remaining budget for HTTPX's standard connect, read, write and pool timeouts;
 the read timeout bounds each blocking read, as defined by HTTPX. Requests carry
 `User-Agent: agent-engine-connector` unless the connector sets its own in
-`auth.headers`, matched case-insensitively.
+`auth.headers`, matched case-insensitively. An operation whose catalog entry records
+`accept` sends it as `Accept` unless `auth.headers` or a header argument sets one:
+versioned APIs such as Atlas Admin answer each operation only at the version its media
+type names, so one connector-wide `Accept` cannot serve every operation.
 
 HTTP failures, including rejected provider redirects, use `httpx.HTTPStatusError`,
 and transport failures use the existing

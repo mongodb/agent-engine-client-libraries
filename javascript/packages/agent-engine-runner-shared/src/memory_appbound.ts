@@ -206,6 +206,18 @@ export class AppBoundCrudClient implements MemoryCrudClient {
     return adapterFromContext().getSemantic(args);
   }
 
+  async getSemanticHistory(
+    args: Parameters<MemoryCrudClient["getSemanticHistory"]>[0],
+  ): ReturnType<MemoryCrudClient["getSemanticHistory"]> {
+    return adapterFromContext().getSemanticHistory(args);
+  }
+
+  async getProceduralHistory(
+    args: Parameters<MemoryCrudClient["getProceduralHistory"]>[0],
+  ): ReturnType<MemoryCrudClient["getProceduralHistory"]> {
+    return adapterFromContext().getProceduralHistory(args);
+  }
+
   async createEpisodic(
     args: Parameters<MemoryCrudClient["createEpisodic"]>[0],
   ): Promise<CreateEpisodicResult> {

@@ -237,6 +237,9 @@ class AgentToAgent:
                 from agent_engine_runner_shared.tracing import get_tracer
             except Exception:
                 resp, data = self._invoke_with_retry(client, body)
+                blocked = _guardrail_rejection(resp)
+                if blocked is not None:
+                    return blocked
                 if resp.status_code >= 400:
                     resp.raise_for_status()
             else:
@@ -250,6 +253,10 @@ class AgentToAgent:
                     target_agent_name = data.get("target_agent_name", "")
                     if target_agent_name:
                         span.set_attribute("a2a.target_agent_name", target_agent_name)
+                    blocked = _guardrail_rejection(resp)
+                    if blocked is not None:
+                        span.set_attribute("a2a.guardrail_code", "GUARDRAIL_BLOCKED")
+                        return blocked
                     if resp.status_code >= 400:
                         # Inside the span so failures record ERROR.
                         resp.raise_for_status()
@@ -272,3 +279,26 @@ class AgentToAgent:
         if self._client is not None:
             self._client.close()
             self._client = None
+
+
+def _guardrail_rejection(resp: httpx.Response) -> Optional[AgentResponse]:
+    """Return a failed AgentResponse for a guardrail block, else None.
+
+    The calling agent must see the code and the rule ID, so a block is a
+    result that names them, not an HTTP error that drops the body.
+    """
+    if resp.status_code != 422:
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("code") != "GUARDRAIL_BLOCKED":
+        return None
+    detail = "GUARDRAIL_BLOCKED"
+    if data.get("rule_id"):
+        detail += f", rule {data['rule_id']}"
+    return AgentResponse(
+        status="failed",
+        error=f"{data.get('error') or 'request blocked by a guardrail rule'} ({detail})",
+    )
