@@ -92,10 +92,19 @@ one lineage.
 
 Use `memory.getSemanticHistory({ memoryId })` or
 `memory.getProceduralHistory({ memoryId })` to read retained predecessors of a
-current memory. Each page has `entries` plus `count` and `next_cursor`. Continue
-with the same memory ID and filters plus the returned cursor. Entries keep their
-lineage ID, version number and current-version flag. A missing or inaccessible
-reference returns `null`.
+current or withdrawn memory. Each page has `entries`, `count`, `next_cursor`,
+and `replacement_decision` (with `method`, `action`, `reason`, `changed_at`,
+`previous_version_id`, and `version_id`, or `null` when no replacement decision
+was recorded). Continue with the same memory ID and filters plus the returned
+cursor. Entries keep their lineage ID, version number, current-version flag, and
+any recorded `consolidation_decision`. A missing or inaccessible reference
+returns `null`. A withdrawn reference also returns its retirement state in
+`withdrawal`.
+
+Use `memory.withdrawSemantic({ memoryId })` or
+`memory.withdrawProcedural({ memoryId })` to retire a lineage while retaining its
+history. Both require a resolved user identity; see `docs/api.md` for
+parameters and response fields.
 
 ### Context token budget
 

@@ -33,7 +33,11 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from agent_engine_runner_shared.models import ToolPodExecuteRequest
+from agent_engine_runner_shared.models import (
+    InvokeLLMRequestArguments,
+    LLMPodInvokeRequest,
+    ToolPodExecuteRequest,
+)
 from agent_engine_runner_shared.server.aer import AERServer
 from agent_engine_runner_shared.server.drain import (
     DEFAULT_MAX_DEADLINE_MS,
@@ -448,6 +452,44 @@ async def test_async_tool_call_is_cancelled_by_drain() -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert cleaned == ["cleaned up with the provider"]
+    assert await _settled(server.drain_registry, _req()) == {"outcome": "completed"}
+
+
+async def test_llm_call_is_cancelled_by_drain() -> None:
+    """An OE cancel reaches an in-flight provider call: the stream parked on
+    the provider unwinds with the cancellation instead of being waited out, and
+    the drain reports completed."""
+    cleaned: list[str] = []
+
+    async def parked_provider_stream(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cleaned.append("provider stream closed")
+            raise
+        yield  # pragma: no cover - unreachable by construction
+
+    server = ToolServer(Mock())
+    server._llm_registry_loaded = True
+    adapter = Mock()
+    adapter.astream = parked_provider_stream
+    server._create_llm_for_pod = Mock(return_value=adapter)  # type: ignore[method-assign]
+
+    request = LLMPodInvokeRequest(
+        execution_id="exec-1",
+        arguments=InvokeLLMRequestArguments(
+            model="gpt-4o",
+            llm_id="primary",
+            messages=[{"role": "user", "content": "hi"}],
+        ),
+    )
+    task = asyncio.create_task(server._handle_invoke_llm(request))
+    await _wait_for_active(server.drain_registry, "exec-1")
+
+    assert server.drain_registry.apply(_req()).status_code == 202
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert cleaned == ["provider stream closed"]
     assert await _settled(server.drain_registry, _req()) == {"outcome": "completed"}
 
 

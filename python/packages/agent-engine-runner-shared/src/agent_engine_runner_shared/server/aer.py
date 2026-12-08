@@ -28,6 +28,7 @@ from typing import (
     Dict,
     NamedTuple,
     Optional,
+    Tuple,
     TypedDict,
     Union,
     cast,
@@ -43,6 +44,7 @@ from agent_engine_sdk.models import (
     SessionMessagesResponse,
     SessionsSummaryResponse,
 )
+from agent_engine_sdk_memory.validation import normalize_run_metadata
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import JsonValue, ValidationError
@@ -51,6 +53,7 @@ from agent_engine_runner_shared import tls_client
 from agent_engine_runner_shared.checkpoint_workspace import resolve_checkpoint_workspace_id
 from agent_engine_runner_shared.context import (
     OwnerUrlFailureState,
+    RunMetadataState,
     bind_log_execution_id,
     clear_execution_context,
     close_session_finish_latch,
@@ -61,6 +64,9 @@ from agent_engine_runner_shared.context import (
     is_session_finish_requested,
     report_oe_owner_url_failure,
     set_execution_context,
+)
+from agent_engine_runner_shared.generated.workflow.v1.common_pb2 import (
+    WORKFLOW_ERROR_CODE_STALE_FENCE,
 )
 from agent_engine_runner_shared.generated.workflow.v1.state_pb2 import (
     MESSAGE_ROLE_USER,
@@ -100,7 +106,7 @@ from agent_engine_runner_shared.server.chunk_types import (
     LLM_INVOCATION_ERROR_CODE,
     LLM_INVOCATION_ERROR_SOURCE,
     POLICY_DENIED_ERROR_CODE,
-    RUN_TIMEOUT_ERROR_CODE,
+    RUNTIME_LOST_ERROR_CODE,
     SUBAGENT_END,
     SUBAGENT_START,
     TEXT,
@@ -139,7 +145,7 @@ from agent_engine_runner_shared.utils import (
     log_section,
     strip_thinking,
 )
-from agent_engine_runner_shared.workflow import AsyncWorkflowClient
+from agent_engine_runner_shared.workflow import AsyncWorkflowClient, WorkflowClientError
 from agent_engine_runner_shared.workflow.attempt import (
     attempt_start_request_from_execute,
     heartbeat_interval_seconds_from_attempt,
@@ -164,11 +170,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Whole-turn execution timeout. The platform stamps it in vm-mode; this default
-# covers local development. It sits under the 70-minute stream
-# deadline so the runner, not the stream, ends a long turn.
-EXECUTION_TIMEOUT = get_env_float("RUNNER_EXECUTION_TIMEOUT", 3600.0)
-
 # Bound on the cancelled-turn checkpoint write during drain teardown. The OE's
 # cancel drain deadline is 5s and the write is one Mongo upsert; 3s leaves the
 # remaining settlement phases their share.
@@ -179,15 +180,6 @@ CANCELLED_TURN_COMMIT_TIMEOUT_S = 3.0
 # exponential backoff (0.1s, 0.2s, 0.4s ...). 4xx responses are not retried.
 MAX_CHUNK_POST_ATTEMPTS = 3
 CHUNK_POST_BASE_DELAY_S = 0.1
-# Ordered durable chunk acknowledgement (negotiated: the engine stamps
-# durable_ack_enabled when the workspace advertised the durable_ack
-# capability). The whole turn's budget bounds the sender's in-order retries:
-# the platform's stream deadline is what the caller was promised, so retrying
-# a batch past it would only produce output nobody is left to read.
-DURABLE_ACK_TURN_BUDGET_S = EXECUTION_TIMEOUT
-# A failing turn drains its outstanding chunks best-effort, bounded well below
-# the turn budget: the ERROR terminal and its settlement must not be held on
-# the network while the engine is unresponsive.
 DURABLE_ACK_ERROR_DRAIN_TIMEOUT_S = 5.0
 # After the SDK emits a terminal result/suspend event, ask the iterator for one
 # more item so async generators can run their natural cleanup path instead of
@@ -339,6 +331,32 @@ def _credential_rejection_metadata(exc: Exception) -> Optional[dict[str, JsonVal
     return None
 
 
+def _durable_attempt_lost_metadata(exc: Exception) -> Optional[dict[str, JsonValue]]:
+    """Structured metadata when the durable attempt lease was lost.
+
+    A stale fence means another owner holds the attempt, so this worker cannot
+    report an outcome; the work itself may still be retried. Frameworks may
+    nest the settlement failure under ``__cause__``, so the walk covers the
+    chain. The walk follows ``__cause__`` only: ``__context__`` also links
+    unrelated exceptions raised inside an ``except`` block. It supersedes a cause that would otherwise be classified, such as a
+    rejected credential: that outcome never reached the platform either.
+    """
+    seen: set[int] = set()
+    stack: list[BaseException | None] = [exc]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if (
+            isinstance(current, WorkflowClientError)
+            and current.code == WORKFLOW_ERROR_CODE_STALE_FENCE
+        ):
+            return {"error_code": RUNTIME_LOST_ERROR_CODE}
+        stack.append(current.__cause__)
+    return None
+
+
 def _executor_callback_body(
     execution_id: str,
     status: str,
@@ -415,6 +433,45 @@ def _resolve_workspace_id(request: ExecuteRequest) -> Optional[str]:
 
 def _resolve_resume_payload(request: ExecuteRequest) -> JsonValue | None:
     return cast("JsonValue | None", request.resume_data)
+
+
+# A suspended run's metadata travels under this key inside the adapter's
+# resume state, the one value OE stores at suspend and returns on resume.
+_RUN_METADATA_RESUME_KEY = "agent_engine_run_metadata"
+
+
+def _with_run_metadata(
+    resume_state: Dict[str, Any],
+    run_metadata: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Add the run's metadata to the resume state reported at suspend."""
+    if not run_metadata:
+        return resume_state
+    return {**resume_state, _RUN_METADATA_RESUME_KEY: run_metadata}
+
+
+def _split_run_metadata(
+    resume_state: Optional[Dict[str, Any]],
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Return the adapter's resume state and the run metadata carried in it.
+
+    The adapter must not see the carried value, so its state comes back
+    without the key. The value has been through OE storage, so it is checked
+    again and dropped when it no longer has the shape the agent set.
+    """
+    if not resume_state or _RUN_METADATA_RESUME_KEY not in resume_state:
+        return resume_state, None
+    adapter_state = {
+        key: value for key, value in resume_state.items() if key != _RUN_METADATA_RESUME_KEY
+    }
+    try:
+        return adapter_state, normalize_run_metadata(resume_state[_RUN_METADATA_RESUME_KEY])
+    except ValueError:
+        logger.warning(
+            "Run metadata carried across the suspension is unreadable; the "
+            "turns recorded after this resume carry none"
+        )
+        return adapter_state, None
 
 
 def _reject_ambiguous_message(request: ExecuteRequest) -> None:
@@ -1070,6 +1127,10 @@ class AERServer(BaseServer):
         # URL. Resolved once here so every callback site inherits it.
         owner_url = resolve_owner_url(request.platform_api_owner_url, request.platform_api_url)
         owner_url_failure = OwnerUrlFailureState()
+        resume_state, carried_run_metadata = _split_run_metadata(request.metadata)
+        run_metadata = RunMetadataState()
+        if carried_run_metadata:
+            run_metadata.set(carried_run_metadata)
         logger.info("AER: OE callback URL: %s", request.platform_api_url)
         logger.debug(
             "AER: Message: %s",
@@ -1115,7 +1176,7 @@ class AERServer(BaseServer):
             request_headers=request.custom_headers,
             resume=request.resume,
             resume_data=_resolve_resume_payload(request),
-            metadata=request.metadata,
+            metadata=resume_state,
             previous_execution_cancelled=request.previous_execution_cancelled,
         )
 
@@ -1172,7 +1233,6 @@ class AERServer(BaseServer):
         history = None
         execution_succeeded = False
         execution_cancelled = False
-        execution_timed_out = False
         prep_complete = False
         local_chunk_sink_token: Optional[contextvars.Token[Any]] = None
         # Lifecycle reason for the stream journal, set by the paths that settle
@@ -1193,21 +1253,7 @@ class AERServer(BaseServer):
             # Build the per-execution graph before materializing the agent. A
             # per-execution builder does its own I/O and may be async, so the
             # build is awaited here.
-            #
-            # Bounded by the execution timeout: this is author I/O and it runs
-            # before the whole-turn timeout starts, so a stalled builder would
-            # otherwise hold /execute open indefinitely. A global agent returns
-            # None without awaiting anything, so the bound never fires for one.
-            try:
-                # wait_for can swallow a drain cancellation when its child
-                # completes concurrently; keep the build in the handler task.
-                async with asyncio.timeout(EXECUTION_TIMEOUT):
-                    graph = await self.runtime.build_graph(agent_input, ctx)
-            except asyncio.TimeoutError as exc:
-                raise RuntimeError(
-                    "the per-execution graph build did not complete within "
-                    f"{EXECUTION_TIMEOUT} seconds"
-                ) from exc
+            graph = await self.runtime.build_graph(agent_input, ctx)
 
             # Build the agent before the durable-routing decision: materializing
             # the graph is what registers the workflow adapter (a graph without
@@ -1262,7 +1308,7 @@ class AERServer(BaseServer):
                 custom_headers=request.custom_headers,
                 oe_owner_url=owner_url,
                 durable_memory=(
-                    DurableMemoryState(message or None)
+                    DurableMemoryState(message or None, run_metadata)
                     if durable_attempt is not None and self.runtime.memory_enabled
                     else None
                 ),
@@ -1293,6 +1339,7 @@ class AERServer(BaseServer):
                 workspace_id=workspace_id,
                 custom_headers=request.custom_headers,
                 payload=request.payload,
+                run_metadata=run_metadata,
             )
             local_chunk_sink_token = self._install_local_chunk_sink(request)
             ctx = RequestContext(
@@ -1303,7 +1350,7 @@ class AERServer(BaseServer):
                 request_headers=request.custom_headers,
                 resume=request.resume,
                 resume_data=_resolve_resume_payload(request),
-                metadata=request.metadata,
+                metadata=resume_state,
                 previous_execution_cancelled=request.previous_execution_cancelled,
             )
             # AgentInput.payload is the opaque caller blob, with the resolved
@@ -1369,36 +1416,17 @@ class AERServer(BaseServer):
             if request.stream_journal_enabled or request.durable_ack_enabled:
                 self._start_durable_chunk_sender(request, owner_url_failure)
 
-            # Execute via BaseAgent.stream(). The absolute deadline is the
-            # turn's original budget: successful settlement must not outlive
-            # it, so a turn whose budget expired cannot be presented as
-            # completed.
-            execution_deadline = time.monotonic() + EXECUTION_TIMEOUT
-            run_deadline = asyncio.timeout(EXECUTION_TIMEOUT)
             try:
-                async with run_deadline:
-                    execution_outcome = await self._execute_via_agent_stream(
-                        agent,
-                        ctx,
-                        agent_input,
-                        request.platform_api_url,
-                        request.execution_id,
-                    )
-            except asyncio.TimeoutError:
-                execution_timed_out = True
-                # Agent code can raise TimeoutError before our deadline expires.
-                # Only our timer proves that the run limit was reached.
-                run_limit_reached = run_deadline.expired()
-                error_msg = (
-                    f"Execution timed out after {EXECUTION_TIMEOUT} seconds"
-                    if run_limit_reached
-                    else "Execution timed out."
+                execution_outcome = await self._execute_via_agent_stream(
+                    agent,
+                    ctx,
+                    agent_input,
+                    request.platform_api_url,
+                    request.execution_id,
                 )
-                timeout_metadata: dict[str, JsonValue] = {
-                    "error_code": RUN_TIMEOUT_ERROR_CODE
-                    if run_limit_reached
-                    else TIMEOUT_ERROR_CODE
-                }
+            except asyncio.TimeoutError:
+                error_msg = "Execution timed out."
+                timeout_metadata: dict[str, JsonValue] = {"error_code": TIMEOUT_ERROR_CODE}
                 await self._deliver_error_chunk(
                     request, error_msg, timeout_metadata, label="timeout"
                 )
@@ -1421,7 +1449,7 @@ class AERServer(BaseServer):
                     history=history,
                     durable_attempt=durable_attempt,
                     stage_callback=stage_callback,
-                    execution_deadline=execution_deadline,
+                    run_metadata=run_metadata.get(),
                 )
                 # A suspension ends this generation's journal; the chunks
                 # before it are what a resume replays. The finally writes the
@@ -1446,6 +1474,7 @@ class AERServer(BaseServer):
                         user_id=request.user_id,
                         session_id=session_id,
                         include_user_turn=not request.resume,
+                        metadata=run_metadata.get(),
                     )
                     logger.info(f"Memory write queued for user {request.user_id}")
                 except Exception as e:
@@ -1461,18 +1490,7 @@ class AERServer(BaseServer):
             sender = self._durable_ack_senders.get(request.execution_id)
             if sender is not None and not sender.journal_mode:
                 try:
-                    # Successful settlement uses the execution's original
-                    # absolute deadline: a turn whose budget expired must not
-                    # be presented as completed.
-                    await sender.settle(timeout=max(0.0, execution_deadline - time.monotonic()))
-                    # A late acknowledgement can wake the settle after the
-                    # deadline passed: a successful settle must still be
-                    # inside the turn's original budget.
-                    if time.monotonic() >= execution_deadline:
-                        raise DurableAckError(
-                            f"durable chunk acknowledgement incomplete for execution "
-                            f"{request.execution_id}: settlement exceeded the execution deadline"
-                        )
+                    await sender.settle()
                 except DurableAckError as ack_err:
                     await self._fail_incomplete_durable_turn(request, stage_callback, ack_err)
 
@@ -1638,7 +1656,7 @@ class AERServer(BaseServer):
             stage_callback(
                 status="ERROR",
                 error=str(e),
-                metadata=_credential_rejection_metadata(e),
+                metadata=(_durable_attempt_lost_metadata(e) or _credential_rejection_metadata(e)),
             )
             raise HTTPException(status_code=500, detail=str(e))
 
@@ -1707,7 +1725,6 @@ class AERServer(BaseServer):
                     activation=activation,
                     durable_start_request=durable_start_request,
                     execution_cancelled=execution_cancelled,
-                    execution_timed_out=execution_timed_out,
                 )
             except (Exception, asyncio.CancelledError):
                 # Transport failures must not alter OE's cancellation settlement.
@@ -1789,7 +1806,7 @@ class AERServer(BaseServer):
         history: Any,
         durable_attempt: Any,
         stage_callback: Callable[..., dict[str, Any]],
-        execution_deadline: float,
+        run_metadata: Optional[Dict[str, Any]],
     ) -> AERExecuteResponse:
         """Resolve a suspended turn's payload and report it to OE and memory.
 
@@ -1869,6 +1886,7 @@ class AERServer(BaseServer):
                     user_id=request.user_id,
                     session_id=session_id,
                     include_user_turn=not request.resume,
+                    metadata=run_metadata,
                 )
                 logger.info(f"Pre-suspend memory write queued for user {request.user_id}")
             except Exception as e:
@@ -1883,26 +1901,21 @@ class AERServer(BaseServer):
         sender = self._durable_ack_senders.get(request.execution_id)
         if sender is not None and not sender.journal_mode:
             try:
-                # Same original-deadline bound as completion settlement.
-                await sender.settle(timeout=max(0.0, execution_deadline - time.monotonic()))
-                if time.monotonic() >= execution_deadline:
-                    raise DurableAckError(
-                        f"durable chunk acknowledgement incomplete for execution "
-                        f"{request.execution_id}: settlement exceeded the execution deadline"
-                    )
+                await sender.settle()
             except DurableAckError as ack_err:
                 await self._fail_incomplete_durable_turn(request, stage_callback, ack_err)
 
         # The framework adapter owns resume semantics; its opaque metadata is
         # forwarded to the OE verbatim and round-tripped back into
-        # RequestContext.metadata on resume.
+        # RequestContext.metadata on resume. The run's metadata rides along so
+        # the turns recorded after the resume carry it too.
         stage_callback(
             status="SUSPENDED",
             suspend_reason=suspend_reason,
             suspend_context=suspend_context,
             interrupts=outcome.interrupts,
             resume_schema=outcome.resume_schema,
-            metadata=outcome.metadata,
+            metadata=_with_run_metadata(outcome.metadata, run_metadata),
         )
         return AERExecuteResponse(status="suspended", suspend_reason=suspend_reason)
 
@@ -2004,7 +2017,6 @@ class AERServer(BaseServer):
             client_getter=client_getter,
             owner_url_getter=owner_url_getter,
             on_owner_failure=on_owner_failure,
-            deadline=time.monotonic() + DURABLE_ACK_TURN_BUDGET_S,
             journal_mode=request.stream_journal_enabled,
         )
 
@@ -2067,14 +2079,13 @@ class AERServer(BaseServer):
         activation: Any,
         durable_start_request: Any,
         execution_cancelled: bool,
-        execution_timed_out: bool,
     ) -> None:
         """Retain a cancelled turn's display history inside the drain budget.
 
         Best-effort throughout: the terminal settlement is OE's, and none of
         this may change it.
         """
-        if not execution_cancelled or execution_timed_out:
+        if not execution_cancelled:
             return
         budget = self.drain_registry.cancellation_report_budget(request.execution_id)
         if budget <= 0:

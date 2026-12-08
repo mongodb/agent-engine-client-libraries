@@ -6,9 +6,12 @@
     * [bind](#agent_engine_sdk_memory.memory.Memory.bind)
     * [close](#agent_engine_sdk_memory.memory.Memory.close)
     * [record\_turn](#agent_engine_sdk_memory.memory.Memory.record_turn)
+    * [set\_run\_metadata](#agent_engine_sdk_memory.memory.Memory.set_run_metadata)
     * [save\_semantic](#agent_engine_sdk_memory.memory.Memory.save_semantic)
     * [search\_semantic](#agent_engine_sdk_memory.memory.Memory.search_semantic)
     * [get\_semantic](#agent_engine_sdk_memory.memory.Memory.get_semantic)
+    * [withdraw\_semantic](#agent_engine_sdk_memory.memory.Memory.withdraw_semantic)
+    * [withdraw\_procedural](#agent_engine_sdk_memory.memory.Memory.withdraw_procedural)
     * [get\_semantic\_history](#agent_engine_sdk_memory.memory.Memory.get_semantic_history)
     * [get\_procedural\_history](#agent_engine_sdk_memory.memory.Memory.get_procedural_history)
     * [save\_episode](#agent_engine_sdk_memory.memory.Memory.save_episode)
@@ -30,6 +33,7 @@
   * [MemoryRequestContext](#agent_engine_sdk_memory.protocol.MemoryRequestContext)
   * [MemoryRuntime](#agent_engine_sdk_memory.protocol.MemoryRuntime)
   * [AmbientIdentityRuntime](#agent_engine_sdk_memory.protocol.AmbientIdentityRuntime)
+  * [RunMetadataRuntime](#agent_engine_sdk_memory.protocol.RunMetadataRuntime)
   * [MemoryCrudClient](#agent_engine_sdk_memory.protocol.MemoryCrudClient)
     * [create\_custom](#agent_engine_sdk_memory.protocol.MemoryCrudClient.create_custom)
     * [retrieve\_custom](#agent_engine_sdk_memory.protocol.MemoryCrudClient.retrieve_custom)
@@ -186,13 +190,20 @@ def record_turn(*,
                 is_error: bool = False,
                 model_name: str | None = None,
                 metadata: dict[str, Any] | None = None,
-                idempotency_key: str | None = None) -> WriteTurnResult
+                idempotency_key: str | None = None,
+                occurred_at: datetime | None = None) -> WriteTurnResult
 ```
 
 Record a single conversation turn (write-accepted semantics).
 
 **Arguments**:
 
+- `occurred_at` - When the turn happened in the conversation, for turns
+  recorded after the fact such as an imported history. Extraction
+  reads it as the message date, so "last Friday" resolves against
+  it. Defaults to the time of the write. A naive datetime is
+  taken as UTC. A memory server released before this option
+  ignores it and stores the turn under the time of the write.
 - `metadata` - Arbitrary key-value metadata persisted on the turn and
   returned on retrieval in its own ``chunk.metadata["metadata"]``
   slot, kept apart from the platform's turn fields, so any key is
@@ -211,6 +222,42 @@ Record a single conversation turn (write-accepted semantics).
   In app-bound mode the returned ``WriteTurnResult.id`` is ``""`` and
   ``turn_seq`` is ``0`` — the platform runtime fires the write
   asynchronously and returns no per-turn identifier or sequence number.
+
+<a id="agent_engine_sdk_memory.memory.Memory.set_run_metadata"></a>
+
+#### set\_run\_metadata
+
+```python
+def set_run_metadata(metadata: Mapping[str, Any]) -> None
+```
+
+Stamp ``metadata`` on every turn the platform records for this run.
+
+Call it once, before the agent's first model or tool call. The user,
+assistant and tool turns recorded for the run then carry it, and a run
+that pauses for input keeps it when it continues. A later call
+replaces the earlier value; an empty mapping clears it. Turns written
+with ``record_turn`` are not affected: pass ``metadata`` there.
+
+**Arguments**:
+
+- `metadata` - Mapping of key to one string, number, boolean or date,
+  or to one mapping of keys to such values. A ``datetime`` is
+  stored as an RFC 3339 UTC string (a naive one is taken as
+  UTC) and a ``date`` as an ISO 8601 date. A key the project
+  declares with one dot is passed in nested form: for
+  ``customer.tier``, pass ``{"customer": {"tier": "gold"}}``.
+
+
+**Raises**:
+
+- `ValueError` - If a key at either level is empty, starts with ``$``
+  or contains ``.``, or a value is a list, ``None``, an empty
+  mapping, a mapping inside a mapping or an integer beyond
+  ±(2**53 - 1).
+- `MemoryNotSupportedError` - Outside an agent run on the platform.
+  Clients that write turns themselves pass ``metadata`` to
+  ``record_turn``.
 
 <a id="agent_engine_sdk_memory.memory.Memory.save_semantic"></a>
 
@@ -294,6 +341,38 @@ Get a semantic memory by label.
 
 - `MemoryNotSupportedError` - If this handle has no CRUD client configured.
 
+<a id="agent_engine_sdk_memory.memory.Memory.withdraw_semantic"></a>
+
+#### withdraw\_semantic
+
+```python
+def withdraw_semantic(memory_id: str,
+                      *,
+                      user_id: str | None = None,
+                      if_visibility: str | None = None) -> dict[str, Any]
+```
+
+Retire a semantic lineage using this handle's resolved write identity.
+
+The retained version response includes lineage, version and retirement
+metadata. Missing references and failed preconditions raise an HTTP error.
+
+<a id="agent_engine_sdk_memory.memory.Memory.withdraw_procedural"></a>
+
+#### withdraw\_procedural
+
+```python
+def withdraw_procedural(memory_id: str,
+                        *,
+                        user_id: str | None = None,
+                        if_visibility: str | None = None) -> dict[str, Any]
+```
+
+Retire a procedural lineage using this handle's resolved write identity.
+
+The retained version response includes lineage, version and retirement
+metadata. Missing references and failed preconditions raise an HTTP error.
+
 <a id="agent_engine_sdk_memory.memory.Memory.get_semantic_history"></a>
 
 #### get\_semantic\_history
@@ -307,7 +386,7 @@ def get_semantic_history(memory_id: str,
                          cursor: str | None = None) -> dict[str, Any] | None
 ```
 
-Read a bounded predecessor page using this handle's resolved identity.
+Read predecessors of a current or withdrawn reference in the resolved scope.
 
 Continue with next_cursor and the same reference and filters. A missing
 or inaccessible reference returns None.
@@ -325,7 +404,7 @@ def get_procedural_history(memory_id: str,
                            cursor: str | None = None) -> dict[str, Any] | None
 ```
 
-Read a bounded predecessor page using this handle's resolved identity.
+Read predecessors of a current or withdrawn reference in the resolved scope.
 
 Continue with next_cursor and the same reference and filters. A missing
 or inaccessible reference returns None.
@@ -891,6 +970,21 @@ Not all runtimes carry ambient identity — only app-bound runtimes running
 inside the platform stack have access to per-request contextvars. This is a
 separate Protocol (not merged into ``MemoryRuntime``) so the facade can
 detect the capability without requiring every runtime to implement it.
+
+<a id="agent_engine_sdk_memory.protocol.RunMetadataRuntime"></a>
+
+## RunMetadataRuntime
+
+```python
+@runtime_checkable
+class RunMetadataRuntime(Protocol)
+```
+
+Optional capability: a runtime that records an agent run's turns itself.
+
+Only the app-bound runtime writes turns on the agent's behalf, so only it
+can stamp metadata on them. A separate Protocol for the same reason as
+``AmbientIdentityRuntime``.
 
 <a id="agent_engine_sdk_memory.protocol.MemoryCrudClient"></a>
 

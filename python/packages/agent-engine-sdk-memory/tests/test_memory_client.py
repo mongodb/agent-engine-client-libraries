@@ -1,5 +1,7 @@
 """Tests for MemoryClient HTTP wrapper."""
 
+import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import httpx
@@ -300,21 +302,30 @@ class TestSemanticMemory:
         assert result is None
 
     def test_get_semantic_history_by_id(self, mock_httpx_client):
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "entries": [
-                {
-                    "id": "old",
-                    "memory_lineage_id": "lineage",
-                    "version": 1,
-                    "is_latest": False,
-                }
-            ],
-            "count": 1,
-            "next_cursor": "next",
-        }
-        mock_httpx_client.get.return_value = mock_response
+        mock_httpx_client.get.return_value = httpx.Response(
+            200,
+            json={
+                "entries": [
+                    {
+                        "id": "old",
+                        "memory_lineage_id": "lineage",
+                        "version": 1,
+                        "is_latest": False,
+                        "consolidation_decision": None,
+                    }
+                ],
+                "count": 1,
+                "next_cursor": "next",
+                "replacement_decision": {
+                    "method": "recency",
+                    "action": "UPDATE",
+                    "reason": "newer_source",
+                    "changed_at": "2026-10-17T12:00:00Z",
+                    "previous_version_id": "old",
+                    "version_id": "latest",
+                },
+            },
+        )
 
         client = MemoryClient("http://localhost:8081")
         result = client.get_semantic_history(
@@ -330,25 +341,53 @@ class TestSemanticMemory:
             "limit": 10,
             "cursor": "prior",
         }
-        assert result is not None
-        assert result["entries"][0]["memory_lineage_id"] == "lineage"
-
-    def test_get_procedural_history_by_id(self, mock_httpx_client):
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
+        assert result == {
             "entries": [
                 {
                     "id": "old",
                     "memory_lineage_id": "lineage",
                     "version": 1,
                     "is_latest": False,
+                    "consolidation_decision": None,
                 }
             ],
             "count": 1,
             "next_cursor": "next",
+            "replacement_decision": {
+                "method": "recency",
+                "action": "UPDATE",
+                "reason": "newer_source",
+                "changed_at": "2026-10-17T12:00:00Z",
+                "previous_version_id": "old",
+                "version_id": "latest",
+            },
         }
-        mock_httpx_client.get.return_value = mock_response
+
+    def test_get_procedural_history_by_id(self, mock_httpx_client):
+        mock_httpx_client.get.return_value = httpx.Response(
+            200,
+            json={
+                "entries": [
+                    {
+                        "id": "old",
+                        "memory_lineage_id": "lineage",
+                        "version": 1,
+                        "is_latest": False,
+                        "consolidation_decision": None,
+                    }
+                ],
+                "count": 1,
+                "next_cursor": "next",
+                "replacement_decision": {
+                    "method": "recency",
+                    "action": "UPDATE",
+                    "reason": "newer_source",
+                    "changed_at": "2026-10-17T12:00:00Z",
+                    "previous_version_id": "old",
+                    "version_id": "latest",
+                },
+            },
+        )
 
         client = MemoryClient("http://localhost:8081")
         result = client.get_procedural_history(
@@ -364,8 +403,44 @@ class TestSemanticMemory:
             "limit": 10,
             "cursor": "prior",
         }
-        assert result is not None
-        assert result["entries"][0]["memory_lineage_id"] == "lineage"
+        assert result == {
+            "entries": [
+                {
+                    "id": "old",
+                    "memory_lineage_id": "lineage",
+                    "version": 1,
+                    "is_latest": False,
+                    "consolidation_decision": None,
+                }
+            ],
+            "count": 1,
+            "next_cursor": "next",
+            "replacement_decision": {
+                "method": "recency",
+                "action": "UPDATE",
+                "reason": "newer_source",
+                "changed_at": "2026-10-17T12:00:00Z",
+                "previous_version_id": "old",
+                "version_id": "latest",
+            },
+        }
+
+    @pytest.mark.parametrize(
+        "method", ["get_semantic_history", "get_procedural_history"]
+    )
+    def test_history_without_replacement_decision_returns_page_unchanged(
+        self, mock_httpx_client, method
+    ):
+        mock_httpx_client.get.return_value = httpx.Response(
+            200,
+            json={"entries": [], "count": 0, "next_cursor": None},
+        )
+        client = MemoryClient("http://localhost:8081")
+
+        result = getattr(client, method)("org1", "proj1", "latest")
+
+        assert result == {"entries": [], "count": 0, "next_cursor": None}
+        assert "replacement_decision" not in result
 
     def test_get_semantic_history_missing_reference(self, mock_httpx_client):
         mock_httpx_client.get.return_value = httpx.Response(
@@ -1259,6 +1334,61 @@ class TestRequestBodyFields:
         body = mock_httpx_client.post.call_args[1]["json"]
         assert "metadata" not in body
 
+    def test_write_turn_forwards_occurred_at(self, mock_httpx_client):
+        self._ok_response(
+            mock_httpx_client,
+            {"id": "t1", "session_id": "s1", "turn_seq": 1, "acknowledged": True},
+        )
+        client = MemoryClient("http://localhost:8081")
+        client.write_turn(
+            session_id="s1",
+            role="user",
+            org_id="org1",
+            user_id="user1",
+            project_id="proj1",
+            content="hi",
+            occurred_at=datetime(
+                2024, 3, 1, 15, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))
+            ),
+        )
+        body = mock_httpx_client.post.call_args[1]["json"]
+        assert body["occurred_at"] == "2024-03-01T09:30:00Z"
+
+    def test_write_turn_takes_naive_occurred_at_as_utc(self, mock_httpx_client):
+        self._ok_response(
+            mock_httpx_client,
+            {"id": "t1", "session_id": "s1", "turn_seq": 1, "acknowledged": True},
+        )
+        client = MemoryClient("http://localhost:8081")
+        client.write_turn(
+            session_id="s1",
+            role="user",
+            org_id="org1",
+            user_id="user1",
+            project_id="proj1",
+            content="hi",
+            occurred_at=datetime(2024, 3, 1, 9, 30),
+        )
+        body = mock_httpx_client.post.call_args[1]["json"]
+        assert body["occurred_at"] == "2024-03-01T09:30:00Z"
+
+    def test_write_turn_omits_occurred_at_when_absent(self, mock_httpx_client):
+        self._ok_response(
+            mock_httpx_client,
+            {"id": "t1", "session_id": "s1", "turn_seq": 1, "acknowledged": True},
+        )
+        client = MemoryClient("http://localhost:8081")
+        client.write_turn(
+            session_id="s1",
+            role="user",
+            org_id="org1",
+            user_id="user1",
+            project_id="proj1",
+            content="hi",
+        )
+        body = mock_httpx_client.post.call_args[1]["json"]
+        assert "occurred_at" not in body
+
     def test_create_taxonomic_forwards_metadata(self, mock_httpx_client):
         self._ok_response(
             mock_httpx_client,
@@ -1880,3 +2010,106 @@ def test_lookup_by_id_rejects_a_body_that_is_not_a_record(call):
     with pytest.raises(MemoryServerError):
         call(_client_answering(["unexpected"]))
     assert call(_client_answering({"id": "1"})) == {"id": "1"}
+
+
+@pytest.mark.parametrize("kind", ["semantic", "procedural"])
+@pytest.mark.parametrize("status", [200, 403, 404, 409, 422])
+def test_withdraw_memory_preserves_scope_result_and_failures(kind, status):
+    import httpx
+
+    result = {
+        "_id": "retired",
+        "memory_lineage_id": "lineage",
+        "version": 3,
+        "is_latest": False,
+        "lineage_status": "withdrawn",
+        "withdrawn_at": "2026-01-01T00:00:00Z",
+        "previous_version_id": "prior",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(status, json=result)
+
+    with MemoryClient(
+        "https://memory.test", transport=httpx.MockTransport(handler)
+    ) as client:
+        method = getattr(client, "withdraw_" + kind)
+        if status == 200:
+            assert (
+                method(
+                    "org",
+                    "project",
+                    "latest?foreign",
+                    if_user_id="owner",
+                    if_visibility="shared",
+                )
+                == result
+            )
+        else:
+            from agent_engine_sdk_memory.errors import (
+                MemoryAPIError,
+                MemoryAuthError,
+                MemoryBadRequestError,
+            )
+
+            expected = MemoryAuthError if status == 403 else MemoryBadRequestError
+            with pytest.raises(MemoryAPIError) as exc:
+                method(
+                    "org",
+                    "project",
+                    "latest?foreign",
+                    if_user_id="owner",
+                    if_visibility="shared",
+                )
+            assert isinstance(exc.value, expected)
+            assert exc.value.status == status
+    request = requests[0]
+    assert request.method == "POST"
+    assert json.loads(request.content)["user_id"] == "owner"
+    assert json.loads(request.content)["visibility"] == "shared"
+    assert (
+        request.url.raw_path.split(b"?")[0]
+        == f"/api/v1/memory/{kind}/latest%3Fforeign/withdraw".encode()
+    )
+    assert dict(request.url.params) == {
+        "org_id": "org",
+        "project_id": "project",
+        "if_user_id": "owner",
+        "user_id": "owner",
+        "if_visibility": "shared",
+    }
+
+
+@pytest.mark.parametrize("kind", ["semantic", "procedural"])
+@pytest.mark.parametrize("memory_id", [".", ".."])
+def test_withdraw_memory_rejects_dot_segments(kind, memory_id, mock_httpx_client):
+    client = MemoryClient("https://memory.test")
+    with pytest.raises(ValueError):
+        getattr(client, "withdraw_" + kind)("org", "project", memory_id)
+    mock_httpx_client.post.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["semantic", "procedural"])
+def test_withdraw_memory_maps_transport_and_malformed_body_errors(kind):
+    import httpx
+    from agent_engine_sdk_memory.errors import MemoryConnectionError, MemoryServerError
+
+    def fail_transport(_request):
+        raise httpx.ConnectError("connection refused")
+
+    with MemoryClient(
+        "https://memory.test", transport=httpx.MockTransport(fail_transport)
+    ) as client:
+        with pytest.raises(MemoryConnectionError):
+            getattr(client, "withdraw_" + kind)("org", "project", "mem-1")
+
+    def malformed_body(_request):
+        return httpx.Response(200, content=b"not-json")
+
+    with MemoryClient(
+        "https://memory.test", transport=httpx.MockTransport(malformed_body)
+    ) as client:
+        with pytest.raises(MemoryServerError):
+            getattr(client, "withdraw_" + kind)("org", "project", "mem-1")

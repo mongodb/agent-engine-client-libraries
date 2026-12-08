@@ -38,6 +38,8 @@
     - [getTaxonomic()](#api-gettaxonomic)
     - [listEpisodic()](#api-listepisodic)
     - [retrieveCustom()](#api-retrievecustom)
+    - [withdrawProcedural()](#api-withdrawprocedural)
+    - [withdrawSemantic()](#api-withdrawsemantic)
   - [AppBoundRuntime](#api-appboundruntime)
     - [buildContext()](#api-buildcontext)
     - [discoverProcedures()](#api-discoverprocedures)
@@ -737,8 +739,8 @@ const DURABLE_ACK_INCOMPLETE_ERROR_CODE: "durable_ack_incomplete" = "durable_ack
 
 Machine-readable discriminator set on `metadata.error_code` of an ERROR
 chunk/callback when the turn's stream chunks could not be durably
-acknowledged within the turn budget, so the turn is failed instead of being
-presented as complete. A resume can retry.
+acknowledged, so the turn is failed instead of being presented as complete.
+A resume can retry.
 
 ***
 
@@ -1727,6 +1729,21 @@ getProceduralHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -1750,6 +1767,21 @@ getProceduralHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1797,6 +1829,21 @@ getSemanticHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -1820,6 +1867,21 @@ getSemanticHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1919,6 +1981,92 @@ Identity is stamped by the platform.
 
 ```ts
 MemoryCrudClient.retrieveCustom
+```
+
+<a id="api-withdrawprocedural"></a>
+
+##### withdrawProcedural()
+
+```ts
+withdrawProcedural(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+**Implementation of**
+
+```ts
+MemoryCrudClient.withdrawProcedural
+```
+
+<a id="api-withdrawsemantic"></a>
+
+##### withdrawSemantic()
+
+```ts
+withdrawSemantic(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+**Implementation of**
+
+```ts
+MemoryCrudClient.withdrawSemantic
 ```
 
 ***
@@ -2043,20 +2191,21 @@ recordTurn(args): Promise<{
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} |
-| `args.agentId?` | `string` \| `null` |
-| `args.content?` | `string` \| `null` |
-| `args.idempotencyKey?` | `string` \| `null` |
-| `args.isError?` | `boolean` |
-| `args.modelName?` | `string` \| `null` |
-| `args.role` | `string` |
-| `args.sessionId?` | `string` \| `null` |
-| `args.toolCallId?` | `string` \| `null` |
-| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` |
-| `args.toolName?` | `string` \| `null` |
-| `args.userId?` | `string` \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `occurredAt?`: `Date` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} | - |
+| `args.agentId?` | `string` \| `null` | - |
+| `args.content?` | `string` \| `null` | - |
+| `args.idempotencyKey?` | `string` \| `null` | - |
+| `args.isError?` | `boolean` | - |
+| `args.modelName?` | `string` \| `null` | - |
+| `args.occurredAt?` | `Date` \| `null` | When the turn happened, for turns recorded after the fact. |
+| `args.role` | `string` | - |
+| `args.sessionId?` | `string` \| `null` | - |
+| `args.toolCallId?` | `string` \| `null` | - |
+| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` | - |
+| `args.toolName?` | `string` \| `null` | - |
+| `args.userId?` | `string` \| `null` | - |
 
 **Returns**
 
@@ -6257,7 +6406,7 @@ The subset of a response the executor needs from a transport.
 | `sessionFinish.closed` | `boolean` | - |
 | `sessionFinish.requested` | `boolean` | - |
 | <a id="api-property-sessionid"></a> `sessionId` | `string` \| `null` | - |
-| <a id="api-property-signal-1"></a> `signal` | `AbortSignal` \| `null` | Execution-wide abort signal (fires on the AER execution timeout). Combined into in-flight OE/LLM fetches via [withExecutionSignal](#api-withexecutionsignal) so a timeout cancels active network I/O instead of leaving it to run. Null outside an AER execution (e.g. a single Tool Pod call). |
+| <a id="api-property-signal-1"></a> `signal` | `AbortSignal` \| `null` | Execution-wide abort signal (fires when the OE drains the execution). Combined into in-flight OE/LLM fetches via [withExecutionSignal](#api-withexecutionsignal) so a drain cancels active network I/O instead of leaving it to run. Null outside an AER execution (e.g. a single Tool Pod call). |
 | <a id="api-property-suspendrequest"></a> `suspendRequest` | `object` | Out-of-band suspend signal. Only the author-facing `suspendPayloadToJson` writes it, so untrusted tool-result content — which cannot reach this process-local frame — can never forge a HITL suspend. A nested holder for the same reason as `sessionFinish`: a tool offloaded to a worker thread mutates the shared object, not a reassigned store field. |
 | `suspendRequest.payload` | `Record`\<`string`, `unknown`\> \| `null` | - |
 | <a id="api-property-traceid"></a> `traceId` | `string` \| `null` | Platform trace ID for log correlation. |
@@ -11584,7 +11733,7 @@ function attemptStartRequestFromExecute(
 | :------ | :------ | :------ | :------ |
 | `request` | \{ `custom_headers?`: `Record`\<`string`, `string`\>; `durable_ack_enabled`: `boolean`; `execution_id`: `string`; `message`: `string`; `metadata?`: `Record`\<`string`, `unknown`\>; `org_id?`: `string`; `payload?`: `Record`\<`string`, `unknown`\>; `platform_api_owner_url?`: `string` \| `null`; `platform_api_url`: `string`; `platform_trace_id?`: `string` \| `null`; `previous_execution_cancelled`: `boolean`; `project_id?`: `string`; `resume`: `boolean`; `resume_data?`: `Record`\<`string`, `unknown`\>; `resume_from_step?`: `number`; `session_id?`: `string`; `stream_generation`: `number`; `stream_journal_enabled`: `boolean`; `suspend_generation?`: `number`; `user_id?`: `string`; `workspace_id?`: `string`; \} | `undefined` | - |
 | `request.custom_headers?` | `Record`\<`string`, `string`\> | `...` | Caller-provided custom headers. |
-| `request.durable_ack_enabled` | `boolean` | `...` | True when the OE acknowledges a stream-chunk POST only after the chunk is durably persisted: the runner may batch chunks per POST and must retry unacknowledged chunks in order within the turn budget. False keeps one chunk per POST and today's retry semantics. |
+| `request.durable_ack_enabled` | `boolean` | `...` | True when the OE acknowledges a stream-chunk POST only after the chunk is durably persisted: the runner may batch chunks per POST and must retry unacknowledged chunks in order until the turn ends. False keeps one chunk per POST and today's retry semantics. |
 | `request.execution_id` | `string` | `...` | Unique execution identifier. |
 | `request.message` | `string` | `...` | User message. Defaults to empty. Promotion of `payload.message` into an empty top-level message happens in the AER (`resolveInvocationParams`), NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it out of the model lets the AER reject a message supplied in both places as a clean 400 instead of a 422 that would echo the payload into logs. |
 | `request.metadata?` | `Record`\<`string`, `unknown`\> | `...` | Opaque framework-owned state passed through to the selected adapter. |
@@ -13892,11 +14041,11 @@ Return whether `sdkToolName` belongs to a configured MCP server.
 function isExecutionAborted(): boolean;
 ```
 
-Whether the current execution's abort signal has fired (execution timeout,
-drain, or teardown). Lets a catch block tell "the run is being torn down"
-apart from a genuine failure of the call it was making — the abort reason
-itself arrives as whichever value the controller was aborted with, which is
-not reliably an Error.
+Whether the current execution's abort signal has fired (drain or teardown).
+Lets a catch block tell "the run is being torn down" apart from a genuine
+failure of the call it was making — the abort reason itself arrives as
+whichever value the controller was aborted with, which is not reliably an
+Error.
 
 #### Returns
 

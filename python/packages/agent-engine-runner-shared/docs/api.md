@@ -20,6 +20,8 @@
     * [save\_custom](#agent_engine_runner_shared.runtime.TenantRuntime.save_custom)
     * [retrieve\_custom](#agent_engine_runner_shared.runtime.TenantRuntime.retrieve_custom)
     * [get\_semantic](#agent_engine_runner_shared.runtime.TenantRuntime.get_semantic)
+    * [withdraw\_semantic](#agent_engine_runner_shared.runtime.TenantRuntime.withdraw_semantic)
+    * [withdraw\_procedural](#agent_engine_runner_shared.runtime.TenantRuntime.withdraw_procedural)
     * [get\_semantic\_history](#agent_engine_runner_shared.runtime.TenantRuntime.get_semantic_history)
     * [get\_procedural\_history](#agent_engine_runner_shared.runtime.TenantRuntime.get_procedural_history)
     * [create\_taxonomic](#agent_engine_runner_shared.runtime.TenantRuntime.create_taxonomic)
@@ -60,6 +62,9 @@
   * [OwnerUrlFailureState](#agent_engine_runner_shared.context.OwnerUrlFailureState)
   * [\_SessionFinishState](#agent_engine_runner_shared.context._SessionFinishState)
     * [close](#agent_engine_runner_shared.context._SessionFinishState.close)
+  * [RunMetadataState](#agent_engine_runner_shared.context.RunMetadataState)
+    * [set](#agent_engine_runner_shared.context.RunMetadataState.set)
+    * [get](#agent_engine_runner_shared.context.RunMetadataState.get)
   * [SessionFinishStatus](#agent_engine_runner_shared.context.SessionFinishStatus)
     * [REQUESTED](#agent_engine_runner_shared.context.SessionFinishStatus.REQUESTED)
     * [ALREADY\_REQUESTED](#agent_engine_runner_shared.context.SessionFinishStatus.ALREADY_REQUESTED)
@@ -81,6 +86,7 @@
   * [get\_all\_custom\_headers](#agent_engine_runner_shared.context.get_all_custom_headers)
   * [get\_current\_execution\_metadata](#agent_engine_runner_shared.context.get_current_execution_metadata)
   * [get\_current\_payload](#agent_engine_runner_shared.context.get_current_payload)
+  * [set\_current\_run\_metadata](#agent_engine_runner_shared.context.set_current_run_metadata)
   * [request\_session\_finish](#agent_engine_runner_shared.context.request_session_finish)
   * [is\_session\_finish\_requested](#agent_engine_runner_shared.context.is_session_finish_requested)
   * [close\_session\_finish\_latch](#agent_engine_runner_shared.context.close_session_finish_latch)
@@ -533,7 +539,8 @@ def write_turn_async(message: str,
                      session_id: Optional[str] = None,
                      include_user_turn: bool = True,
                      metadata: Optional[Dict[str, Any]] = None,
-                     idempotency_key: Optional[str] = None) -> None
+                     idempotency_key: Optional[str] = None,
+                     occurred_at: Optional[datetime] = None) -> None
 ```
 
 Write turn to memory asynchronously (non-blocking).
@@ -550,6 +557,8 @@ Write turn to memory asynchronously (non-blocking).
 - `metadata` - Arbitrary key-value metadata stamped on every turn written.
 - `idempotency_key` - Deduplication key for single-turn writes; ignored
   for multi-message writes (see :func:`write_turn_to_memory`).
+- `occurred_at` - When the turn happened in the conversation, for turns
+  recorded after the fact; stamped on every turn written.
 
 <a id="agent_engine_runner_shared.runtime.TenantRuntime.save_semantic"></a>
 
@@ -685,6 +694,32 @@ Get a specific semantic memory by label.
 **Returns**:
 
   Dict with memory details, or None if not found
+
+<a id="agent_engine_runner_shared.runtime.TenantRuntime.withdraw_semantic"></a>
+
+#### withdraw\_semantic
+
+```python
+def withdraw_semantic(memory_id: str,
+                      *,
+                      if_user_id: str | None = None,
+                      if_visibility: str | None = None) -> dict[str, Any]
+```
+
+Retire the lineage through the existing scoped memory client.
+
+<a id="agent_engine_runner_shared.runtime.TenantRuntime.withdraw_procedural"></a>
+
+#### withdraw\_procedural
+
+```python
+def withdraw_procedural(memory_id: str,
+                        *,
+                        if_user_id: str | None = None,
+                        if_visibility: str | None = None) -> dict[str, Any]
+```
+
+Retire the lineage through the existing scoped memory client.
 
 <a id="agent_engine_runner_shared.runtime.TenantRuntime.get_semantic_history"></a>
 
@@ -1376,6 +1411,45 @@ Called from the AER's `finally` once the execute frame ends -
 keeps the lock private to the holder rather than making callers
 take it themselves.
 
+<a id="agent_engine_runner_shared.context.RunMetadataState"></a>
+
+## RunMetadataState
+
+```python
+@dataclass
+class RunMetadataState()
+```
+
+Metadata the agent asked to have stamped on every turn recorded for
+the current run.
+
+A mutable holder for the same reason as ``_SessionFinishState``: agent
+code sets it from a copied context or a worker thread, and the AER frame
+and the durable Memory writer read it later. No lock: ``set`` swaps in a
+dict that is never mutated afterwards, so a reader sees one whole value.
+Deep copies both ways, because a value may hold an inner object the
+caller still has a reference to.
+
+<a id="agent_engine_runner_shared.context.RunMetadataState.set"></a>
+
+#### set
+
+```python
+def set(metadata: Dict[str, Any]) -> None
+```
+
+Replace the run's metadata; an empty mapping clears it.
+
+<a id="agent_engine_runner_shared.context.RunMetadataState.get"></a>
+
+#### get
+
+```python
+def get() -> Optional[Dict[str, Any]]
+```
+
+Return a copy of the run's metadata, or None when none is set.
+
 <a id="agent_engine_runner_shared.context.SessionFinishStatus"></a>
 
 ## SessionFinishStatus
@@ -1423,7 +1497,8 @@ def set_execution_context(
         oe_owner_url: Optional[str] = None,
         owner_url_failure: Optional[OwnerUrlFailureState] = None,
         *,
-        trace_id: Optional[str] = None) -> ContextTokens
+        trace_id: Optional[str] = None,
+        run_metadata: Optional[RunMetadataState] = None) -> ContextTokens
 ```
 
 Set execution context for the current async task.
@@ -1442,6 +1517,7 @@ Set execution context for the current async task.
 - `authorization` - Optional delegated credential context for tool execution
 - `payload` - Optional opaque caller-provided invocation payload
 - `oe_owner_url` - Optional validated replica-specific OE owner URL for callback fallback
+- `run_metadata` - Optional holder for the metadata stamped on the run's recorded turns
 
 
 **Returns**:
@@ -1627,6 +1703,19 @@ Get the caller-provided invocation payload, or empty dict if not set.
 This is the opaque request body the caller sent alongside ``message``
 (e.g. screen state, structured context). Agent code can read it from
 anywhere in the execution, including tool functions.
+
+<a id="agent_engine_runner_shared.context.set_current_run_metadata"></a>
+
+#### set\_current\_run\_metadata
+
+```python
+def set_current_run_metadata(metadata: Dict[str, Any]) -> bool
+```
+
+Stamp ``metadata`` on the turns recorded for the current run.
+
+Returns False where no run records turns (Tool Pod, Function, local dev),
+so the caller can refuse instead of dropping the value silently.
 
 <a id="agent_engine_runner_shared.context.request_session_finish"></a>
 
@@ -1855,9 +1944,12 @@ Result from agent execution when the agent is suspended.
 Contains the suspend payload directly (framework-agnostic) rather than
 wrapping LangGraph-specific Interrupt objects. Any framework-specific
 state needed to resume (LangGraph checkpoint id, ADK function-call
-correlation, etc.) is carried opaquely in ``metadata`` — the AER never
-inspects it; the framework adapter writes it on suspend and reads it back
-from ``RequestContext.metadata`` on resume.
+correlation, etc.) is carried opaquely in ``metadata``: the framework
+adapter writes it on suspend and reads it back from
+``RequestContext.metadata`` on resume. The AER reads none of the adapter's
+keys. It adds the run's metadata under the reserved key
+``agent_engine_run_metadata`` on suspend and removes that key on resume
+before the adapter sees the state.
 
 <a id="agent_engine_runner_shared.models.StreamingResult"></a>
 

@@ -209,6 +209,17 @@ describe("App.run() registers the query plugin", () => {
     expect(getQueryPlugin()).toBeNull();
   });
 
+  it("registers nothing when a durable checkpointer has no native saver", async () => {
+    const { app } = makeApp();
+    stubCheckpointer(
+      app,
+      () => new PlatformCheckpointer({ native: null }),
+      null,
+    );
+    await app.run();
+    expect(getQueryPlugin()).toBeNull();
+  });
+
   it("degrades to no plugin when checkpointer construction throws", async () => {
     const { app } = makeApp();
     stubCheckpointer(app, () => {

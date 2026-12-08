@@ -17,6 +17,7 @@ import {
   DeleteResultSchema,
   MemoryChunkSchema,
   SemanticHistoryPageSchema,
+  MemoryWithdrawalResultSchema,
   ProceduralHistoryPageSchema,
   WriteTurnResultSchema,
 } from "../api/v1/memory.js";
@@ -31,6 +32,7 @@ import type {
   DeleteResult,
   MemoryChunk,
   SemanticHistoryPage,
+  MemoryWithdrawalResult,
   ProceduralHistoryPage,
   WriteTurnResult,
 } from "../api/v1/memory.js";
@@ -376,6 +378,8 @@ export class MemoryClient {
     // Server-side dedupe key. Sent when present so a retried turn write (below
     // this call or via `maxRetries`) commits at most once.
     idempotencyKey?: string | null;
+    // When the turn happened, for turns written after the fact. Sent as UTC.
+    occurredAt?: Date | null;
     signal?: AbortSignal;
   }): Promise<WriteTurnResult> {
     const body: Record<string, unknown> = {
@@ -398,6 +402,11 @@ export class MemoryClient {
     };
     if (params.idempotencyKey != null)
       body.idempotency_key = params.idempotencyKey;
+    if (params.occurredAt != null) {
+      if (Number.isNaN(params.occurredAt.getTime()))
+        throw new TypeError("occurredAt must be a valid Date");
+      body.occurred_at = params.occurredAt.toISOString();
+    }
     return this.request(
       "POST",
       this.turnsPath,
@@ -595,8 +604,68 @@ export class MemoryClient {
     return data.entries.length > 0 ? data.entries[0] : null;
   }
 
+  /** Retire a semantic lineage and return its retained version metadata. */
+  async withdrawSemantic(params: {
+    orgId: string;
+    projectId: string;
+    memoryId: string;
+    ifUserId?: string | null;
+    ifVisibility?: string | null;
+    signal?: AbortSignal;
+  }): Promise<MemoryWithdrawalResult> {
+    return this.request(
+      "POST",
+      `/semantic/${encodeIdSegment(params.memoryId)}/withdraw`,
+      MemoryWithdrawalResultSchema,
+      {
+        org_id: params.orgId,
+        project_id: params.projectId,
+        user_id: params.ifUserId,
+        visibility: params.ifVisibility,
+      },
+      {
+        org_id: params.orgId,
+        project_id: params.projectId,
+        user_id: params.ifUserId,
+        if_user_id: params.ifUserId,
+        if_visibility: params.ifVisibility,
+      },
+      params.signal,
+    );
+  }
+
+  /** Retire a procedural lineage and return its retained version metadata. */
+  async withdrawProcedural(params: {
+    orgId: string;
+    projectId: string;
+    memoryId: string;
+    ifUserId?: string | null;
+    ifVisibility?: string | null;
+    signal?: AbortSignal;
+  }): Promise<MemoryWithdrawalResult> {
+    return this.request(
+      "POST",
+      `/procedural/${encodeIdSegment(params.memoryId)}/withdraw`,
+      MemoryWithdrawalResultSchema,
+      {
+        org_id: params.orgId,
+        project_id: params.projectId,
+        user_id: params.ifUserId,
+        visibility: params.ifVisibility,
+      },
+      {
+        org_id: params.orgId,
+        project_id: params.projectId,
+        user_id: params.ifUserId,
+        if_user_id: params.ifUserId,
+        if_visibility: params.ifVisibility,
+      },
+      params.signal,
+    );
+  }
+
   /**
-   * Read a bounded page of predecessors for a latest semantic memory reference.
+   * Read a bounded page of predecessors for a current or withdrawn semantic reference.
    * Continue with the returned cursor and the same reference and scope.
    * A missing or inaccessible reference returns null.
    */

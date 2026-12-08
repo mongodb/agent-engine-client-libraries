@@ -124,6 +124,27 @@ describe("MemoryClientAdapter routing", () => {
     expect(result.has_embedding).toBe(true);
   });
 
+  it("forwards occurredAt as a UTC string and omits it when absent", async () => {
+    const { fetchImpl, calls } = fakeFetch([
+      { json: { id: "1", session_id: "s", turn_seq: 0, acknowledged: true } },
+      { json: { id: "2", session_id: "s", turn_seq: 1, acknowledged: true } },
+    ]);
+    const rt = adapter({ fetchImpl });
+    await rt.recordTurn({
+      role: "user",
+      sessionId: "s",
+      userId: "u",
+      occurredAt: new Date("2024-03-01T10:30:00+01:00"),
+    });
+    await rt.recordTurn({ role: "user", sessionId: "s", userId: "u" });
+    expect((calls[0].body as Record<string, unknown>).occurred_at).toBe(
+      "2024-03-01T09:30:00.000Z",
+    );
+    expect(calls[1].body as Record<string, unknown>).not.toHaveProperty(
+      "occurred_at",
+    );
+  });
+
   it("stamps empty tenancy on creates for the backend to override", async () => {
     const { fetchImpl, calls } = fakeFetch([
       {

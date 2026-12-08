@@ -424,6 +424,7 @@ Capabilities follow where the call is routed, not auth.
 | `record_turn`, `build_context` | ✓ | ✓ | ✓ |
 | `build_context_from_sources` | ✓ | ✓ | ✓ |
 | `record_turn` with tool-call / model metadata | ✓ | ✓ | ✗ |
+| `set_run_metadata` | ✗ | ✗ | ✓ inside an agent run |
 | `search_episodes` (and `search` over episodic) | ✓ | ✓ | ✓ |
 | `search_semantic`, `discover_procedures` | ✓ | ✓ | ✓ |
 | `search_taxonomic` | ✓ | ✓ | ✓ |
@@ -476,10 +477,19 @@ so one `Memory` can serve many users and sessions concurrently.
 
 Use `session.get_semantic_history(memory_id)` or
 `session.get_procedural_history(memory_id)` to read retained predecessors of a
-current memory. Each page has `entries` plus `count` and `next_cursor`. Continue
-with the same memory ID and filters plus the returned cursor. Entries keep their
-lineage ID, version number and current-version flag. A missing or inaccessible
-reference returns `None`.
+current or withdrawn memory. Each page has `entries`, `count`, `next_cursor`,
+and `replacement_decision` (with `method`, `action`, `reason`, `changed_at`,
+`previous_version_id`, and `version_id`, or `None` when no replacement decision
+was recorded). Continue with the same memory ID and filters plus the returned
+cursor. Entries keep their lineage ID, version number, current-version flag, and
+any recorded `consolidation_decision`. A missing or inaccessible reference
+returns `None`. A withdrawn reference also returns its retirement state in
+`withdrawal`.
+
+Use `session.withdraw_semantic(memory_id)` or
+`session.withdraw_procedural(memory_id)` to retire a lineage while retaining its
+history. Both require a resolved user identity; see `docs/api.md` for
+parameters and response fields.
 
 `build_context` default sources. Omitted `enabled_sources` defaults to
 `episodic` and `semantic`; `stm`, `taxonomic`, and `procedural` require an

@@ -16,6 +16,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Literal, Optional, Union
 
 from agent_engine_sdk_memory.errors import MemoryAPIError
@@ -50,6 +51,26 @@ def describe_memory_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {_redact_text(str(exc))}"
 
 
+# Starts every error code the memory server answers when it refuses a turn
+# because of its metadata. The Orchestration Engine matches the same prefix on
+# the durable write path.
+_METADATA_REFUSAL_PREFIX = "METADATA_"
+
+
+def _is_metadata_refusal(exc: BaseException) -> bool:
+    """Whether the memory server refused a write because of its metadata.
+
+    400 and 422 are the statuses a server answers a request it understood and
+    will not store. Only the error code says the metadata was the reason; a
+    refusal with another code, or none, has some other cause.
+    """
+    return (
+        isinstance(exc, MemoryAPIError)
+        and exc.status in (400, 422)
+        and (exc.code or "").startswith(_METADATA_REFUSAL_PREFIX)
+    )
+
+
 class MemoryToolCall(BaseModel):
     """Tool call stored on an assistant STM turn."""
 
@@ -71,6 +92,7 @@ class _MemoryTurn(BaseModel):
     project_id: str
     agent_id: Optional[str] = None
     idempotency_key: Optional[str] = None
+    occurred_at: Optional[datetime] = None
     metadata: Optional[Dict[str, Any]] = None
 
     def write_turn_arguments(self) -> Dict[str, Any]:
@@ -237,12 +259,15 @@ def build_memory_turns(
     include_user_turn: bool = True,
     metadata: Optional[Dict[str, Any]] = None,
     idempotency_key: Optional[str] = None,
+    occurred_at: Optional[datetime] = None,
 ) -> Iterator[MemoryTurn]:
     """Yield typed Memory turns for incremental native-checkpoint delivery.
 
     ``idempotency_key`` is stamped on every yielded turn; callers must only
     supply it when exactly one turn will be emitted (see
     :func:`write_turn_to_memory` for the single-turn guard).
+    ``occurred_at`` is stamped on every yielded turn, so all turns of one call
+    carry the same conversation time.
     """
     messages = extract_turn_messages(
         message=message,
@@ -261,6 +286,7 @@ def build_memory_turns(
                 content=msg.get("content", ""),
                 metadata=metadata,
                 idempotency_key=idempotency_key,
+                occurred_at=occurred_at,
             )
         elif role == "assistant":
             tool_calls = None
@@ -282,6 +308,7 @@ def build_memory_turns(
                 tool_calls=tool_calls,
                 metadata=metadata,
                 idempotency_key=idempotency_key,
+                occurred_at=occurred_at,
             )
         elif role == "tool":
             yield ToolMemoryTurn(
@@ -295,6 +322,7 @@ def build_memory_turns(
                 is_error=msg.get("is_error", False),
                 metadata=metadata,
                 idempotency_key=idempotency_key,
+                occurred_at=occurred_at,
             )
 
 
@@ -463,6 +491,7 @@ def write_turn_to_memory(
     include_user_turn: bool = True,
     metadata: Optional[Dict[str, Any]] = None,
     idempotency_key: Optional[str] = None,
+    occurred_at: Optional[datetime] = None,
 ) -> None:
     """
     Write the current turn to memory for future retrieval.
@@ -497,6 +526,9 @@ def write_turn_to_memory(
             emits exactly one turn (the app-bound record_turn shape); ignored
             for multi-message writes, where one key cannot represent the whole
             set.
+        occurred_at: When the turn happened in the conversation, for turns
+            recorded after the fact. Stamped on every turn written for this
+            call. Omitting it leaves the memory server to use the write time.
     """
     if memory_engine is None:
         return
@@ -530,6 +562,7 @@ def write_turn_to_memory(
             include_user_turn=include_user_turn,
             metadata=metadata,
             idempotency_key=turn_idempotency_key,
+            occurred_at=occurred_at,
         )
 
         written = 0
@@ -543,6 +576,17 @@ def write_turn_to_memory(
             logger.debug("No messages to write to memory")
 
     except Exception as e:
+        if metadata and _is_metadata_refusal(e):
+            # A refused turn is never retried or stored without its metadata:
+            # that would put it in the Memory pool shared by turns that carry
+            # none. The agent author has to correct the value, so this is an
+            # error and names the session whose turns are missing.
+            logger.error(
+                f"Memory refused the metadata of a turn for session {session_id}: "
+                f"{describe_memory_error(e)}. The turns of this run from that one on "
+                "were not stored; correct the run metadata the error code names."
+            )
+            return
         logger.warning(f"Failed to write turn to memory: {describe_memory_error(e)}")
 
 
@@ -628,6 +672,7 @@ class MemoryWriter:
         include_user_turn: bool = True,
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> None:
         """
         Write turn to memory synchronously (blocking).
@@ -646,6 +691,8 @@ class MemoryWriter:
             metadata: Arbitrary key-value metadata stamped on every turn written.
             idempotency_key: Deduplication key for single-turn writes; ignored
                 for multi-message writes (see :func:`write_turn_to_memory`).
+            occurred_at: When the turn happened in the conversation; stamped on
+                every turn written (see :func:`write_turn_to_memory`).
         """
         with self._write_lock:
             write_turn_to_memory(
@@ -659,6 +706,7 @@ class MemoryWriter:
                 include_user_turn=include_user_turn,
                 metadata=metadata,
                 idempotency_key=idempotency_key,
+                occurred_at=occurred_at,
             )
 
     def write_turn_async(
@@ -672,6 +720,7 @@ class MemoryWriter:
         include_user_turn: bool = True,
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> None:
         """
         Write turn to memory asynchronously (non-blocking).
@@ -691,6 +740,8 @@ class MemoryWriter:
             metadata: Arbitrary key-value metadata stamped on every turn written.
             idempotency_key: Deduplication key for single-turn writes; ignored
                 for multi-message writes (see :func:`write_turn_to_memory`).
+            occurred_at: When the turn happened in the conversation; stamped on
+                every turn written (see :func:`write_turn_to_memory`).
         """
         if self._shutdown:
             logger.warning("MemoryWriter is shut down, falling back to sync write")
@@ -704,6 +755,7 @@ class MemoryWriter:
                 include_user_turn=include_user_turn,
                 metadata=metadata,
                 idempotency_key=idempotency_key,
+                occurred_at=occurred_at,
             )
             return
 
@@ -732,6 +784,7 @@ class MemoryWriter:
                     include_user_turn=include_user_turn,
                     metadata=metadata,
                     idempotency_key=idempotency_key,
+                    occurred_at=occurred_at,
                 )
             finally:
                 with self._pending_lock:
@@ -751,6 +804,7 @@ class MemoryWriter:
         include_user_turn: bool = True,
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> None:
         """
         Write with retry and exponential backoff.
@@ -772,6 +826,7 @@ class MemoryWriter:
                         include_user_turn=include_user_turn,
                         metadata=metadata,
                         idempotency_key=idempotency_key,
+                        occurred_at=occurred_at,
                     )
                 logger.debug(f"Memory write completed for session {session_id}")
                 return  # Success

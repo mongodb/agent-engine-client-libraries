@@ -10,6 +10,7 @@ import type {
   CustomMemorySaveResult,
   MemoryChunk,
   SemanticHistoryPage,
+  MemoryWithdrawalResult,
   ProceduralHistoryPage,
   WriteTurnResult,
 } from "./models.js";
@@ -45,6 +46,8 @@ export interface MemoryRuntime {
     isError?: boolean;
     modelName?: string | null;
     idempotencyKey?: string | null;
+    /** When the turn happened, for turns recorded after the fact. */
+    occurredAt?: Date | null;
   }): Promise<WriteTurnResult>;
 
   buildContext(args: {
@@ -148,6 +151,18 @@ export interface MemoryCrudClient {
     userId?: string | null;
     visibility?: string | null;
   }): Promise<unknown | null>;
+
+  withdrawSemantic(args: {
+    memoryId: string;
+    ifUserId?: string | null;
+    ifVisibility?: string | null;
+  }): Promise<MemoryWithdrawalResult>;
+
+  withdrawProcedural(args: {
+    memoryId: string;
+    ifUserId?: string | null;
+    ifVisibility?: string | null;
+  }): Promise<MemoryWithdrawalResult>;
 
   getSemanticHistory(args: {
     memoryId: string;

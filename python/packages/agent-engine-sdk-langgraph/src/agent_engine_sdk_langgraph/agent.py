@@ -7,6 +7,8 @@ protocol from agent-engine-sdk. Native vs durable branching lives on
 
 from __future__ import annotations
 
+import copy
+
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -307,8 +309,12 @@ class LangGraphBaseAgent(BaseAgent):
         )
         install_durable_message_identity(self._graph)
         checkpointer = getattr(graph, "checkpointer", None)
+        self._stateless_native_graph = None
         if isinstance(checkpointer, PlatformCheckpointer):
             checkpointer.bind_delta_channels(graph.channels)
+            if checkpointer.native is None:
+                self._stateless_native_graph = copy.copy(graph)
+                self._stateless_native_graph.checkpointer = False
         # The platform maps live update_state to a new session+thread, not LangGraph
         # same-thread time-travel. See docs/session-fork.md.
         wrap_session_fork_update_state(
@@ -356,8 +362,14 @@ class LangGraphBaseAgent(BaseAgent):
                 checkpointer.release_scratch(attempt)
 
     def _execution_session(self) -> ExecutionSession:
+        graph = self._graph
+        if (
+            current_attempt_context() is None
+            and self._stateless_native_graph is not None
+        ):
+            graph = self._stateless_native_graph
         return execution_session(
-            self._graph,
+            graph,
             callbacks=self._callbacks,
             prepare_input=self._prepare_input,
             resolve_thread_id=self._resolve_thread_id,
@@ -386,7 +398,7 @@ class LangGraphBaseAgent(BaseAgent):
             return None
         config = session.build_config(ctx)
         config.get("configurable", {}).pop("checkpoint_id", None)  # tip, not a pin
-        checkpointer = self._graph.checkpointer
+        checkpointer = session.graph.checkpointer
         saver = getattr(checkpointer, "native", None) or checkpointer
         if saver is None or not hasattr(saver, "aget_tuple"):
             return None  # stateless graph (no Mongo store): nothing to commit
@@ -447,7 +459,7 @@ class LangGraphBaseAgent(BaseAgent):
         # Clients often still send langgraph_branch_point; do not copy again.
         if not ctx.resume:
             if source := branch_point_from_metadata(ctx.metadata):
-                await initialize_checkpoint_branch(self._graph, config, source)
+                await initialize_checkpoint_branch(session.graph, config, source)
         if ctx.previous_execution_cancelled and not ctx.resume:
             await session.fence_cancelled_predecessor_writes(ctx)
         await session.seed_previous_session_state(config)
@@ -477,9 +489,13 @@ class LangGraphBaseAgent(BaseAgent):
         # returns Command(resume=...) and invokes the graph again; a public
         # suspension returns to the caller, while no interrupt completes it.
         while True:
-            result = await self._graph.ainvoke(
+            result = await session.graph.ainvoke(
                 graph_input, config, **session.checkpoint_durability()
             )
+            if getattr(session.graph, "checkpointer", None) is False and result.get(
+                "__interrupt__"
+            ):
+                raise RuntimeError("cannot suspend a stateless native session")
 
             messages = result.get("messages", [])
             response = find_last_ai_content(messages)
@@ -619,7 +635,7 @@ class LangGraphBaseAgent(BaseAgent):
         # ``subgraphs=True`` is required for LangGraph to emit messages-mode
         # chunks from subagent (nested) graphs; otherwise the messages handler
         # filters them out and sourced tokens are silently dropped.
-        graph_stream = self._graph.astream(
+        graph_stream = session.graph.astream(
             graph_input,
             config,
             stream_mode=cast("list[StreamMode]", list(binding.stream_modes)),
@@ -744,12 +760,17 @@ class LangGraphBaseAgent(BaseAgent):
             async for event in _failed_stream_epilogue(tracker, binding.parser, ctx):
                 yield event
             raise
-        interrupt = await session.stream_interrupt(
-            ctx=ctx,
-            config=config,
-            captured=captured_interrupts,
-            messages=lc_messages_to_platform(state.messages),
-        )
+        try:
+            interrupt = await session.stream_interrupt(
+                ctx=ctx,
+                config=config,
+                captured=captured_interrupts,
+                messages=lc_messages_to_platform(state.messages),
+            )
+        except Exception:
+            async for event in _failed_stream_epilogue(tracker, binding.parser, ctx):
+                yield event
+            raise
         if isinstance(interrupt, Command):
             raise _InterruptResume(interrupt)
         if interrupt is not None:

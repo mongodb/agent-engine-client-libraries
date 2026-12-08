@@ -35,6 +35,7 @@ class _History:
         self.recorded: dict[bytes, Any] = {}
         self.positions: dict[str, bytes] = {}
         self.waits: dict[bytes, ActivityContext] = {}
+        self.wait_commands: list[Any] = []
 
     def start_activity(self, command: Any) -> object:
         """Replay a settled position; otherwise authorize its first dispatch."""
@@ -51,6 +52,7 @@ class _History:
         )
         if command.activity_name == "oauth.authorization":
             self.waits[position] = context
+            self.wait_commands.append(command)
         return ActivityDispatch(context=context)
 
     def resolve_waits(self, primary_ordinal: int | None = None) -> None:
@@ -153,6 +155,23 @@ def test_challenge_is_recorded_before_the_framework_wait():
     assert recorded["elicitation"]["elicitation_id"] == "flow-alice"
     memory.acknowledge.assert_called_once()
     memory.synchronize_tool.assert_not_called()
+
+
+def test_lost_runner_lets_a_replacement_attempt_pause_on_the_wait_again():
+    """OE reruns a lost activity only when its start declares that safe.
+
+    Otherwise it settles the consent wait as an unknown failure and the run fails.
+    """
+    from agent_engine_runner_shared.generated.workflow.v1.activity_pb2 import (
+        UNKNOWN_OUTCOME_POLICY_RERUN,
+    )
+
+    history = _History()
+    hooks.register_suspend_handler(_pause)
+    with pytest.raises(_Paused):
+        _run(history, _challenge())
+    [wait] = history.wait_commands
+    assert wait.on_unknown_outcome == UNKNOWN_OUTCOME_POLICY_RERUN
 
 
 def test_resume_records_actual_resource_and_replay_skips_oe():

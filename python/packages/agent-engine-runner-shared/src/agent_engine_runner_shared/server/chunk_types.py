@@ -16,7 +16,7 @@ __all__ = [
     "LLM_CREDENTIAL_REJECTED_ERROR_CODE",
     "LLM_INVOCATION_ERROR_CODE",
     "POLICY_DENIED_ERROR_CODE",
-    "RUN_TIMEOUT_ERROR_CODE",
+    "RUNTIME_LOST_ERROR_CODE",
     "STEP",
     "SUBAGENT_END",
     "SUBAGENT_START",
@@ -59,9 +59,6 @@ POLICY_DENIED_ERROR_CODE = "policy_denied"
 # deadline a bare timeout describes.
 TIMEOUT_ERROR_CODE = "timeout"
 
-# Only a positively identified whole-turn deadline gets run-limit copy.
-RUN_TIMEOUT_ERROR_CODE = "run_timeout"
-
 # Machine-readable discriminator set on ``metadata.error_code`` of an ERROR
 # chunk/callback when the agent's LLM call failed after OE approval (provider
 # 401/404, rate limit, etc.). ``metadata.source`` is ``llm`` so invoke
@@ -91,3 +88,9 @@ TOOL_CREDENTIAL_REJECTED_ERROR_CODE = "tool_credential_rejected"
 # acknowledged within the turn budget, so the turn is failed instead of being
 # presented as complete. A resume can retry.
 DURABLE_ACK_INCOMPLETE_ERROR_CODE = "durable_ack_incomplete"
+
+# Machine-readable discriminator set on ``metadata.error_code`` of an ERROR
+# chunk/callback when a durable turn's attempt lease was revoked or superseded
+# before settlement (a stale fence). The work did not fail; this worker can no
+# longer report its outcome, and the caller may retry the turn.
+RUNTIME_LOST_ERROR_CODE = "runtime_lost"

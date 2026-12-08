@@ -907,6 +907,105 @@ describe("LangGraphBaseAgent.stream — tokens", () => {
 });
 
 describe("LangGraphBaseAgent.stream — HITL suspend", () => {
+  it.each([false, true])(
+    "preserves interrupt errors and cancellation behavior (cancelled=%s)",
+    async (cancelled) => {
+      const graph = makeMockGraph();
+      graph.stream.mockReturnValue(
+        yieldFrom([
+          [
+            ["worker:1"],
+            "messages",
+            [new AIMessageChunk({ content: "work" }), {}],
+          ],
+        ]),
+      );
+      const agent = new LangGraphBaseAgent(graph as never);
+      const ctx = {} as RequestContext;
+      const input = sampleInput();
+      const session = asPrivate(agent).session(ctx, input);
+      const error = new Error("interrupt failed");
+      if (cancelled) error.name = "AbortError";
+      vi.spyOn(session, "streamInterrupt").mockRejectedValue(error);
+      vi.spyOn(asPrivate(agent), "session").mockReturnValue(session);
+      const events: StreamEvent[] = [];
+      await expect(
+        (async () => {
+          for await (const event of agent.stream(ctx, input))
+            events.push(event);
+        })(),
+      ).rejects.toBe(error);
+      expect(events.map((event) => event.event)).toEqual(
+        cancelled ? ["token"] : ["token", "subagent_start", "subagent_end"],
+      );
+    },
+  );
+
+  it("closes pending subagent tasks before reporting a stateless interrupt", async () => {
+    const graph = makeMockGraph();
+    graph.checkpointer = false;
+    graph.stream.mockReturnValue(
+      yieldFrom([
+        [
+          ["worker:1"],
+          "messages",
+          [new AIMessageChunk({ content: "work" }), {}],
+        ],
+        [
+          [],
+          "updates",
+          { __interrupt__: [{ id: "approval", value: "review" }] },
+        ],
+      ]),
+    );
+    const agent = new LangGraphBaseAgent(graph as never);
+    const events: StreamEvent[] = [];
+    await expect(
+      (async () => {
+        for await (const event of agent.stream(
+          {} as RequestContext,
+          sampleInput(),
+        )) {
+          events.push(event);
+        }
+      })(),
+    ).rejects.toThrow("cannot suspend a stateless native session");
+    expect(events.map((event) => event.event)).toEqual([
+      "token",
+      "subagent_start",
+      "subagent_end",
+    ]);
+    expect(events[2]?.data).toMatchObject({
+      source: "worker",
+      tool_call_id: "",
+    });
+  });
+
+  it("keeps pending subagent tasks open on a successful suspension", async () => {
+    const graph = makeMockGraph();
+    graph.stream.mockReturnValue(
+      yieldFrom([
+        [
+          ["worker:1"],
+          "messages",
+          [new AIMessageChunk({ content: "work" }), {}],
+        ],
+        [
+          [],
+          "updates",
+          { __interrupt__: [{ id: "approval", value: "review" }] },
+        ],
+      ]),
+    );
+    const events = await collect(
+      new LangGraphBaseAgent(graph as never).stream(
+        {} as RequestContext,
+        sampleInput(),
+      ),
+    );
+    expect(events.map((event) => event.event)).toEqual(["token", "suspend"]);
+  });
+
   it("includes checkpoint_id in the suspend event metadata when the checkpointer resolves it", async () => {
     // Python: test_stream_suspend_includes_checkpoint_id.
     const graph = makeMockGraph();

@@ -24,7 +24,6 @@ import type { AERQueryPlugin } from "./server/query.js";
 import { resetCheckpointWorkspaceState } from "./checkpoint_workspace.js";
 import { withTimeout } from "./timeout.js";
 import { AsyncMutex } from "./async_mutex.js";
-import { getEnvFloat } from "./utils.js";
 
 // Accepts a serialized SuspendPayload, returns the human decision.
 export type SuspendHandler = (
@@ -72,11 +71,13 @@ let activeEntrypointEvaluations = 0;
 
 /**
  * How long the context-free discovery build may take.
- *
- * Matches the AER's execution bound so a builder that works there works here.
  */
-function discoveryTimeoutMs(): number {
-  return getEnvFloat("RUNNER_EXECUTION_TIMEOUT", 3600.0) * 1000;
+const DISCOVERY_TIMEOUT_MS = 3600 * 1000;
+let discoveryTimeoutMs = DISCOVERY_TIMEOUT_MS;
+
+/** @internal */
+export function setDiscoveryTimeoutMsForTest(ms: number | null): void {
+  discoveryTimeoutMs = ms ?? DISCOVERY_TIMEOUT_MS;
 }
 
 function withEntrypointStore<T>(fn: () => T): T {
@@ -381,13 +382,10 @@ async function populateLlmRegistryLocked(
       const buildGraph = graphBuilder.buildGraph;
       // Bounded, because this runs with the caller's registry lock held: an
       // author builder whose I/O never returns would otherwise hold it forever
-      // and queue every later model request behind it. The AER bounds the same
-      // builder, so the two have to agree or a builder that works on one path
-      // fails on the other. A breach lands in the catch below, which keeps the
-      // registrations the builder made before it stalled.
+      // and queue every later model request behind it.
       await withTimeout(
         entrypointScopeAsync(() => buildGraph.call(graphBuilder)),
-        discoveryTimeoutMs(),
+        discoveryTimeoutMs,
         () =>
           "the Tool Pod's context-free discovery build did not complete in time",
       );

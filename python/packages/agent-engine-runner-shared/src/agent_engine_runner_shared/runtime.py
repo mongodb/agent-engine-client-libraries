@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import warnings
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional
 
 from agent_engine_sdk.interfaces import BaseAgent
@@ -695,6 +696,7 @@ class TenantRuntime:
         include_user_turn: bool = True,
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> None:
         """
         Write turn to memory asynchronously (non-blocking).
@@ -710,6 +712,8 @@ class TenantRuntime:
             metadata: Arbitrary key-value metadata stamped on every turn written.
             idempotency_key: Deduplication key for single-turn writes; ignored
                 for multi-message writes (see :func:`write_turn_to_memory`).
+            occurred_at: When the turn happened in the conversation, for turns
+                recorded after the fact; stamped on every turn written.
         """
         if self._memory_writer is None:
             return
@@ -729,6 +733,7 @@ class TenantRuntime:
             include_user_turn=include_user_turn,
             metadata=metadata,
             idempotency_key=idempotency_key,
+            occurred_at=occurred_at,
         )
 
     def save_semantic(
@@ -917,6 +922,38 @@ class TenantRuntime:
             label=label,
             user_id=user_id,
             visibility=visibility,
+        )
+
+    def withdraw_semantic(
+        self,
+        memory_id: str,
+        *,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire the lineage through the existing scoped memory client."""
+        return self._require_memory_engine().withdraw_semantic(
+            org_id=self.org_id,
+            project_id=self.project_id,
+            memory_id=memory_id,
+            if_user_id=if_user_id,
+            if_visibility=if_visibility,
+        )
+
+    def withdraw_procedural(
+        self,
+        memory_id: str,
+        *,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire the lineage through the existing scoped memory client."""
+        return self._require_memory_engine().withdraw_procedural(
+            org_id=self.org_id,
+            project_id=self.project_id,
+            memory_id=memory_id,
+            if_user_id=if_user_id,
+            if_visibility=if_visibility,
         )
 
     def get_semantic_history(

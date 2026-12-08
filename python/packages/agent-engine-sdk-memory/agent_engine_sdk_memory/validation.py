@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from collections.abc import Mapping
+from datetime import date, datetime
+from typing import TYPE_CHECKING, cast
 
+from agent_engine_sdk_memory._wire import utc_iso
 from agent_engine_sdk_memory.errors import MemoryIdentityError
 from agent_engine_sdk_memory.models import FormatStyle
 
@@ -13,6 +17,8 @@ if TYPE_CHECKING:
     from agent_engine_sdk_memory.models import SourceSpec
 
 __all__ = [
+    "RunMetadataValue",
+    "normalize_run_metadata",
     "require_positive_max_tokens",
     "require_session_for_stm",
     "require_valid_format_style",
@@ -20,6 +26,14 @@ __all__ = [
 ]
 
 _MSG = "max_tokens must be a positive integer"
+
+# The platform carries run metadata as JSON numbers, which are exact only up
+# to this magnitude; a larger integer would come back as a different value
+# after a pause or on a durable run.
+_MAX_EXACT_INTEGER = 2**53 - 1
+
+RunMetadataScalar = str | int | float | bool
+RunMetadataValue = RunMetadataScalar | dict[str, RunMetadataScalar]
 
 
 def require_positive_max_tokens(max_tokens: int | None) -> None:
@@ -94,3 +108,94 @@ def require_session_for_stm(
             "the 'stm' source requires a session_id; pass session_id= or bind "
             "one via the execution context"
         )
+
+
+def normalize_run_metadata(metadata: object) -> dict[str, RunMetadataValue]:
+    """Return ``metadata`` as the mapping stamped on a run's turns.
+
+    Raises ``ValueError`` unless every key is a non-empty string and every
+    value is one string, number, boolean or date, or a mapping of such keys
+    to such values. The memory server checks a value against its declared
+    type only when the project turns that check on, and the turns are written
+    after the agent has answered, so a list or a deeper object would
+    otherwise fail where the agent author cannot see it.
+
+    A mapping value goes one level deep and is not empty. It is the form the
+    memory server reads a declared key with one dot from: the declared key
+    ``customer.tier`` is set as ``{"customer": {"tier": ...}}``.
+
+    A key that starts with ``$`` or contains ``.`` is refused at both levels
+    because the platform drops such keys when it stores a paused run, which
+    would change the metadata of the turns recorded after the run continues.
+
+    An integer beyond ±(2**53 - 1) is refused because the platform would
+    round it when it stores a paused run or records a durable turn.
+
+    A ``datetime`` becomes an RFC 3339 UTC string (naive taken as UTC) and a
+    ``date`` an ISO 8601 date, the two forms the memory server reads as dates.
+    """
+    if not isinstance(metadata, Mapping):
+        raise ValueError("run metadata must be a mapping of keys to values")
+    normalized: dict[str, RunMetadataValue] = {}
+    for key, value in cast("Mapping[object, object]", metadata).items():
+        name = _run_metadata_key(key, parent=None)
+        if not isinstance(value, Mapping):
+            normalized[name] = _run_metadata_scalar(name, value, nestable=True)
+            continue
+        inner = cast("Mapping[object, object]", value)
+        if not inner:
+            raise ValueError(
+                f"run metadata value for {name!r} must not be an empty mapping"
+            )
+        nested: dict[str, RunMetadataScalar] = {}
+        for inner_key, inner_value in inner.items():
+            inner_name = _run_metadata_key(inner_key, parent=name)
+            nested[inner_name] = _run_metadata_scalar(
+                f"{name}.{inner_name}", inner_value, nestable=False
+            )
+        normalized[name] = nested
+    return normalized
+
+
+def _run_metadata_key(key: object, *, parent: str | None) -> str:
+    """Return ``key`` when the platform keeps it on a paused run."""
+    if not isinstance(key, str) or not key:
+        raise ValueError("run metadata keys must be non-empty strings")
+    if key.startswith("$") or "." in key:
+        message = f"run metadata key {key!r} must not start with '$' or contain '.'"
+        if parent is None and "." in key and not key.startswith("$"):
+            outer, _, rest = key.partition(".")
+            if outer and rest and "." not in rest:
+                message += (
+                    f"; pass a key with one dot in nested form: "
+                    f"{{{outer!r}: {{{rest!r}: ...}}}}"
+                )
+        raise ValueError(message)
+    return key
+
+
+def _run_metadata_scalar(
+    path: str, value: object, *, nestable: bool
+) -> RunMetadataScalar:
+    """Return ``value`` in the form the memory server stores for ``path``."""
+    if isinstance(value, datetime):
+        return cast("str", utc_iso(value))
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, int):
+        if abs(value) > _MAX_EXACT_INTEGER:
+            raise ValueError(
+                f"run metadata value for {path!r} must be an integer between "
+                f"-(2**53 - 1) and 2**53 - 1; pass a larger one as a string"
+            )
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    allowed = "one string, number, boolean or date"
+    if nestable:
+        allowed += ", or a mapping of keys to such values"
+    raise ValueError(
+        f"run metadata value for {path!r} must be {allowed}; got {type(value).__name__}"
+    )

@@ -65,7 +65,6 @@ from agent_engine_runner_shared.server.chunk_types import (
     DONE,
     DURABLE_ACK_INCOMPLETE_ERROR_CODE,
     ERROR,
-    RUN_TIMEOUT_ERROR_CODE,
     TEXT,
 )
 from agent_engine_runner_shared.server.stream_journal import (
@@ -411,6 +410,32 @@ async def test_sender_settle_timeout_bounds_error_drain() -> None:
         await sender.aclose()
 
 
+async def test_sender_without_a_deadline_keeps_retrying_until_cancelled() -> None:
+    client = _FakeStreamClient(default=503)
+
+    async def _client_getter() -> Any:
+        return client
+
+    sender = DurableChunkSender(
+        execution_id="exec-durable",
+        chunk_url="http://oe/stream/chunk",
+        client_getter=_client_getter,
+        base_delay=0.01,
+        max_delay=0.02,
+    )
+    try:
+        await sender.send(_chunk(1))
+        settling = asyncio.ensure_future(sender.settle())
+        await _wait_until(lambda: len(client.calls) >= 5)
+        assert not settling.done()
+        assert sender.failed is None
+        settling.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await settling
+    finally:
+        await sender.aclose()
+
+
 async def test_sender_caps_honored_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -747,12 +772,9 @@ async def test_execute_waits_for_ack_before_done_and_completed() -> None:
     assert server._durable_ack_senders == {}
 
 
-async def test_execute_fails_turn_when_chunks_not_acknowledged(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(aer_module, "DURABLE_ACK_TURN_BUDGET_S", 0.2)
+async def test_execute_fails_turn_when_chunks_not_acknowledged() -> None:
     server = _make_server()
-    client = _FakeStreamClient(default=503)
+    client = _FakeStreamClient(default=400)
     _install_client(server, client)
     callbacks: list[dict[str, Any]] = []
     server._send_callback_body = _record_callback(callbacks)
@@ -805,12 +827,9 @@ async def test_suspension_waits_for_acknowledgement(
     ]
 
 
-async def test_suspension_fails_turn_when_not_acknowledged(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(aer_module, "DURABLE_ACK_TURN_BUDGET_S", 0.2)
+async def test_suspension_fails_turn_when_not_acknowledged() -> None:
     server = _make_server()
-    client = _FakeStreamClient(default=503)
+    client = _FakeStreamClient(default=400)
     _install_client(server, client)
     callbacks: list[dict[str, Any]] = []
     server._send_callback_body = _record_callback(callbacks)
@@ -848,59 +867,6 @@ async def _stop_execution(server: AERServer, execution_id: str, task: Any) -> No
             deadline_at_ms=int(time.time() * 1000) + 5_000,
         )
     )
-
-
-async def test_execution_timeout_with_full_queue_settles_as_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A stalled chunk POST with a full waiting queue must not strand the
-    # handler past the execution deadline: the timeout releases production and
-    # settles with the timeout discriminator, bounded.
-    monkeypatch.setattr(aer_module, "EXECUTION_TIMEOUT", 0.3)
-    monkeypatch.setattr(aer_module, "DURABLE_ACK_ERROR_DRAIN_TIMEOUT_S", 0.2)
-    stall = asyncio.Event()
-
-    async def _stalled() -> int:
-        await stall.wait()
-        return 200
-
-    server = _make_server()
-    client = _FakeStreamClient([_stalled], default=200)
-    _install_client(server, client)
-    callbacks: list[dict[str, Any]] = []
-    server._send_callback_body = _record_callback(callbacks)
-
-    async def _stream(_agent: Any, _ctx: Any, _input: Any, oe_url: str, execution_id: str) -> Any:
-        await server._send_stream_chunk(oe_url, execution_id, chunk_type=TEXT, content="c1")
-        # Wait for the poster to hold its in-flight batch, then fill the cap
-        # exactly: the next send blocks on it.
-        await _wait_until(lambda: len(client.calls) == 1)
-        for seq in range(2, 98):
-            await server._send_stream_chunk(
-                oe_url, execution_id, chunk_type=TEXT, content=f"c{seq}"
-            )
-        # Blocks on the queue cap; the execution timeout must release it.
-        await server._send_stream_chunk(oe_url, execution_id, chunk_type=TEXT, content="blocked")
-        raise AssertionError("production must not resume after the timeout")
-
-    _wire_execute_path(server, stream=_stream)
-    request = _execute_request("exec-timeout-full", durable_ack_enabled=True)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    with pytest.raises(HTTPException) as excinfo:
-        await server._handle_execute(request)
-    assert loop.time() - started < 3.0
-    assert excinfo.value.status_code == 504
-    assert callbacks == [
-        {
-            "status": "ERROR",
-            "error": excinfo.value.detail,
-            "metadata": {"error_code": RUN_TIMEOUT_ERROR_CODE},
-        }
-    ]
-    # The timeout ERROR terminal was attempted, and the poster is cleaned up.
-    assert any(body.get("chunk_type") == ERROR for body in client.bodies)
-    assert server._durable_ack_senders == {}
 
 
 async def test_stop_during_blocked_production_is_cancelled(

@@ -77,6 +77,29 @@ describe("AppBoundRuntime", () => {
     );
   });
 
+  it("forwards occurredAt on recordTurn as a UTC string", async () => {
+    const { calls } = stubFetch({
+      id: "t1",
+      session_id: "s1",
+      turn_seq: 1,
+      acknowledged: true,
+    });
+    const rt = new AppBoundRuntime();
+    await withContext({ oeUrl: "http://oe.test" }, () =>
+      rt.recordTurn({
+        role: "user",
+        content: "hi",
+        sessionId: "s1",
+        userId: "u1",
+        occurredAt: new Date("2024-03-01T10:30:00+01:00"),
+      }),
+    );
+    expect(calls).toHaveLength(1);
+    expect((calls[0].body as Record<string, unknown>).occurred_at).toBe(
+      "2024-03-01T09:30:00.000Z",
+    );
+  });
+
   it("routes searchSemantic through the OE proxy with the execution-id header", async () => {
     const { calls } = stubFetch({ memories: [] });
     const rt = new AppBoundRuntime();
@@ -326,4 +349,61 @@ describe("app-bound procedural history", () => {
     expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
     expect(calls[0].headers["X-Agent-Engine-Execution-Id"]).toBe("execution");
   });
+});
+
+describe.each([
+  ["semantic", "withdrawSemantic"],
+  ["procedural", "withdrawProcedural"],
+] as const)("app-bound %s withdrawal", (kind, method) => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([200, 403, 404])(
+    "preserves ambient scope and response status %s",
+    async (status) => {
+      const result = {
+        _id: "retired",
+        memory_lineage_id: "lineage",
+        version: 3,
+        is_latest: false,
+        lineage_status: "withdrawn",
+        withdrawn_at: "2026-01-01T00:00:00Z",
+        previous_version_id: "prior",
+      };
+      const { calls } = stubFetch(result, status);
+      await withContext(
+        {
+          oeUrl: "http://oe.test",
+          executionId: "execution",
+          userId: "ambient-user",
+        },
+        async () => {
+          const memory = new Memory({
+            runtime: new AppBoundRuntime(),
+            client: new AppBoundCrudClient(),
+          });
+          await expect(
+            memory[method]({ memoryId: "latest", userId: "foreign" }),
+          ).rejects.toThrow("ambient app-bound identity");
+          await expect(
+            memory.bind({ userId: "foreign" })[method]({ memoryId: "latest" }),
+          ).rejects.toThrow("ambient app-bound identity");
+          expect(calls).toHaveLength(0);
+          const request = memory[method]({
+            memoryId: "latest",
+            ifVisibility: "shared",
+          });
+          if (status === 200) expect(await request).toEqual(result);
+          else await expect(request).rejects.toMatchObject({ status });
+        },
+      );
+      expect(calls[0].body).toMatchObject({
+        user_id: "ambient-user",
+        visibility: "shared",
+      });
+      const url = new URL(calls[0].url);
+      expect(url.pathname).toBe(`/api/v1/memory/${kind}/latest/withdraw`);
+      expect(url.searchParams.get("if_user_id")).toBe("ambient-user");
+      expect(url.searchParams.get("if_visibility")).toBe("shared");
+      expect(calls[0].headers["X-Agent-Engine-Execution-Id"]).toBe("execution");
+    },
+  );
 });

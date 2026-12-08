@@ -364,7 +364,7 @@ class NativeSession(ExecutionSession):
         if not ctx.previous_execution_cancelled or ctx.resume:
             return
         saver = getattr(self.graph, "checkpointer", None)
-        if saver is None:
+        if saver is None or saver is False:
             return
         thread_id = self.resolve_checkpoint_thread_id(ctx)
         if isinstance(saver, PlatformCheckpointer):
@@ -385,6 +385,8 @@ class NativeSession(ExecutionSession):
         response: str,
         messages: list[Any],
     ) -> Command | AgentOutput | None:
+        if getattr(self.graph, "checkpointer", None) is False:
+            return None
         state = await self.graph.aget_state(config)
         pending = pending_interrupts_from_state(state)
         if not pending and not state.next:
@@ -409,6 +411,8 @@ class NativeSession(ExecutionSession):
     ) -> Command | StreamEvent | None:
         if not captured:
             return None
+        if getattr(self.graph, "checkpointer", None) is False:
+            raise RuntimeError("cannot suspend a stateless native session")
         thread_id = config["configurable"]["thread_id"]  # type: ignore[index]
         return stream_hitl_suspend_event(
             captured,

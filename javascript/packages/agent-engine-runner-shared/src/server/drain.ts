@@ -136,11 +136,6 @@ interface ExecutionEntry {
   byStep: Map<number, StepWork>;
 }
 
-/**
- * `AbortController.abort()` reason used by the drain, so error paths can tell
- * "stopped by cancellation" apart from the execution timeout, which shares
- * the same controller in the AER.
- */
 export const DRAIN_ABORT_REASON = "execution_drained";
 
 /**
@@ -370,8 +365,6 @@ export class DrainRegistry {
     const entry = this.entries.get(executionId);
     if (entry === undefined) return;
     entry.controllers.add(controller);
-    // Abort with the drain reason: the AER shares this controller with its
-    // execution timeout and tells them apart by signal.reason.
     if (entry.draining) controller.abort(DRAIN_ABORT_REASON);
   }
 

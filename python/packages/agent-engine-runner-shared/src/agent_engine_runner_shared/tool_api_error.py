@@ -280,11 +280,17 @@ def _envelope_error_code(body: dict[str, Any], credentials: Sequence[str] = ()) 
 def _envelope_reason(body: dict[str, Any], credentials: Sequence[str] = ()) -> str | None:
     """The provider's own explanation from a recognized error envelope.
 
-    Shapes follow the common provider conventions: Atlas ``reason``, Jira
-    ``errorMessages``/``errors``, a top-level ``message``, and a nested
-    ``error.message`` (OpenAI/Stripe/Anthropic style).
+    Shapes follow the common provider conventions: ``detail`` (RFC 9457
+    problem details, and Atlas), ``reason``, Jira ``errorMessages``/``errors``,
+    a top-level ``message``, and a nested ``error.message``
+    (OpenAI/Stripe/Anthropic style). ``detail`` comes first because it
+    explains this occurrence, where Atlas's ``reason`` is only the HTTP status
+    text ("Bad Request").
     """
     candidates: list[str] = []
+    raw_detail = body.get("detail")
+    if isinstance(raw_detail, str):
+        candidates.append(raw_detail)
     raw_reason = body.get("reason")
     if isinstance(raw_reason, str):
         candidates.append(raw_reason)

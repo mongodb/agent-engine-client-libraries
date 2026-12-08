@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import warnings
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any, cast
 
 import httpx
@@ -22,6 +23,7 @@ from agent_engine_sdk_memory._wire import (
     custom_retrieve_body,
     custom_save_body,
     quote_path_segment,
+    utc_iso,
 )
 from agent_engine_sdk_memory.errors import MemoryConnectionError
 from agent_engine_sdk_memory.models import (
@@ -245,6 +247,7 @@ class MemoryClient:
         tool_name: str | None = None,
         is_error: bool = False,
         metadata: dict[str, Any] | None = None,
+        occurred_at: datetime | None = None,
         **kwargs: Any,
     ) -> WriteTurnResult:
         """Write a conversation turn to short-term memory."""
@@ -265,6 +268,8 @@ class MemoryClient:
         }
         if metadata is not None:
             body["metadata"] = metadata
+        if occurred_at is not None:
+            body["occurred_at"] = utc_iso(occurred_at)
 
         resp = self._send(
             self._client.post,
@@ -529,6 +534,72 @@ class MemoryClient:
             entries = _require_list(data.get("entries"), dict)
             return entries[0] if entries else None
 
+    def withdraw_semantic(
+        self,
+        org_id: str,
+        project_id: str,
+        memory_id: str,
+        *,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire a semantic lineage while retaining its authorized history."""
+        params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
+        if if_user_id is not None:
+            params["if_user_id"] = if_user_id
+            params["user_id"] = if_user_id
+        if if_visibility is not None:
+            params["if_visibility"] = if_visibility
+        resp = self._send(
+            self._client.post,
+            f"{self._base_url}{self._api_prefix}/semantic/"
+            f"{quote_path_segment(memory_id)}/withdraw",
+            params=params,
+            headers=self._request_headers(),
+            json={
+                "org_id": org_id,
+                "project_id": project_id,
+                "user_id": if_user_id,
+                "visibility": if_visibility,
+            },
+        )
+        raise_for_status(resp)
+        with malformed_body_as_server_error(resp, "withdraw_semantic"):
+            return _require_object(resp.json())
+
+    def withdraw_procedural(
+        self,
+        org_id: str,
+        project_id: str,
+        memory_id: str,
+        *,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire a procedural lineage while retaining its authorized history."""
+        params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
+        if if_user_id is not None:
+            params["if_user_id"] = if_user_id
+            params["user_id"] = if_user_id
+        if if_visibility is not None:
+            params["if_visibility"] = if_visibility
+        resp = self._send(
+            self._client.post,
+            f"{self._base_url}{self._api_prefix}/procedural/"
+            f"{quote_path_segment(memory_id)}/withdraw",
+            params=params,
+            headers=self._request_headers(),
+            json={
+                "org_id": org_id,
+                "project_id": project_id,
+                "user_id": if_user_id,
+                "visibility": if_visibility,
+            },
+        )
+        raise_for_status(resp)
+        with malformed_body_as_server_error(resp, "withdraw_procedural"):
+            return _require_object(resp.json())
+
     def get_semantic_history(
         self,
         org_id: str,
@@ -540,7 +611,7 @@ class MemoryClient:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> dict[str, Any] | None:
-        """Get one bounded page of predecessors for a latest semantic memory."""
+        """Read predecessors for a current or withdrawn semantic reference."""
         params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
         if user_id is not None:
             params["user_id"] = user_id
@@ -574,7 +645,7 @@ class MemoryClient:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> dict[str, Any] | None:
-        """Get one bounded page of predecessors for a latest procedural memory."""
+        """Read predecessors for a current or withdrawn procedural reference."""
         params: dict[str, Any] = {"org_id": org_id, "project_id": project_id}
         if user_id is not None:
             params["user_id"] = user_id

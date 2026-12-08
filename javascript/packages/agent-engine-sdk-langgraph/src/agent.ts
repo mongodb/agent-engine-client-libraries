@@ -380,6 +380,10 @@ function throwIfPlatformFailed(): void {
 /** LangGraph adapter implementing the BaseAgent protocol. */
 export class LangGraphBaseAgent implements BaseAgent {
   private readonly graph: CompiledStateGraph<unknown, unknown>;
+  private readonly statelessNativeGraph: CompiledStateGraph<
+    unknown,
+    unknown
+  > | null;
   private readonly callbacks: readonly unknown[];
   private readonly prepareInput: PrepareAgentInput | null;
   private readonly resolveThreadIdFn: ResolveThreadId | null;
@@ -393,6 +397,17 @@ export class LangGraphBaseAgent implements BaseAgent {
   ) {
     this.graph = graph;
     installDurableMessageIdentity(this.graph);
+    const checkpointer = this.graph.checkpointer;
+    if (
+      checkpointer instanceof PlatformCheckpointer &&
+      checkpointer.native === null &&
+      typeof this.graph.withConfig === "function"
+    ) {
+      this.statelessNativeGraph = this.graph.withConfig({});
+      this.statelessNativeGraph.checkpointer = false;
+    } else {
+      this.statelessNativeGraph = null;
+    }
     this.durableSubgraphs = defaultDurableSubgraphs(this.graph);
     this.callbacks = callbacks ?? [];
     this.prepareInput = prepareInput ?? null;
@@ -481,7 +496,11 @@ export class LangGraphBaseAgent implements BaseAgent {
   }
 
   private session(ctx: RequestContext, input: AgentInput): ExecutionSession {
-    return executionSession(this.graph, ctx, input, {
+    const graph =
+      currentAttemptContext() === null && this.statelessNativeGraph !== null
+        ? this.statelessNativeGraph
+        : this.graph;
+    return executionSession(graph, ctx, input, {
       callbacks: this.callbacks,
       prepareInput: this.prepareInput,
       resolveThreadId: this.resolveThreadIdFn,
@@ -508,7 +527,7 @@ export class LangGraphBaseAgent implements BaseAgent {
     if (!session.resumed) stashTurnMessageId(ctx, graphInput);
     let nextInput = graphInput;
 
-    const graphAny = this.graph as unknown as {
+    const graphAny = session.graph as unknown as {
       invoke(input: unknown, config: RunnableConfig): Promise<unknown>;
     };
 
@@ -518,6 +537,13 @@ export class LangGraphBaseAgent implements BaseAgent {
         unknown
       >;
       throwIfPlatformFailed();
+      if (
+        session.graph.checkpointer === false &&
+        Array.isArray(result["__interrupt__"]) &&
+        result["__interrupt__"].length > 0
+      ) {
+        throw new Error("cannot suspend a stateless native session");
+      }
       const messages = Array.isArray(result["messages"])
         ? (result["messages"] as BaseMessage[])
         : [];
@@ -683,7 +709,7 @@ export class LangGraphBaseAgent implements BaseAgent {
     const allMessages: BaseMessage[] = [];
     const tasksById = new Map<string, SubagentTask>();
     const pending = new Map<string, SubagentTask>();
-    const graphAny = this.graph as unknown as {
+    const graphAny = session.graph as unknown as {
       stream(
         input: unknown,
         config: RunnableConfig & {
@@ -813,11 +839,19 @@ export class LangGraphBaseAgent implements BaseAgent {
       }
       throwIfPlatformFailed();
 
-      const interrupt = await session.streamInterrupt(
-        config,
-        capturedInterrupts,
-        allMessages,
-      );
+      let interrupt;
+      try {
+        interrupt = await session.streamInterrupt(
+          config,
+          capturedInterrupts,
+          allMessages,
+        );
+      } catch (exc: unknown) {
+        if (!isCancellationError(exc)) {
+          for await (const ev of drainOpenTasks(tasksById, pending)) yield ev;
+        }
+        throw exc;
+      }
       if (interrupt instanceof Command) {
         nextInput = interrupt;
         continue;

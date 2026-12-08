@@ -273,14 +273,19 @@ function envelopeErrorCode(
 
 /**
  * The provider's own explanation from a recognized error envelope. Shapes
- * follow the common conventions: Atlas `reason`, Jira `errorMessages`/`errors`,
- * a top-level `message`, and a nested `error.message` (OpenAI/Stripe/Anthropic).
+ * follow the common conventions: `detail` (RFC 9457 problem details, and
+ * Atlas), `reason`, Jira `errorMessages`/`errors`, a top-level `message`, and
+ * a nested `error.message` (OpenAI/Stripe/Anthropic). `detail` comes first
+ * because it explains this occurrence, where Atlas's `reason` is only the HTTP
+ * status text ("Bad Request").
  */
 function envelopeReason(
   body: Record<string, unknown>,
   credentials: readonly string[] = [],
 ): string | null {
   const candidates: string[] = [];
+  const rawDetail = body["detail"];
+  if (typeof rawDetail === "string") candidates.push(rawDetail);
   const rawReason = body["reason"];
   if (typeof rawReason === "string") candidates.push(rawReason);
   const messages = body["errorMessages"];

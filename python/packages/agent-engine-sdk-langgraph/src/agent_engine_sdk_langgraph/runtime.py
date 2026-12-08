@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     )
 
 from agent_engine_runner_shared import (
+    ExternalAPICallError,
     RuntimeAgentConfig,
     RuntimeMode,
     SessionFinishStatus,
@@ -79,7 +80,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import ContextThreadPoolExecutor
-from langchain_core.tools import StructuredTool
+from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.tools import tool as lc_tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -489,6 +490,45 @@ def _with_oauth_task(
         )
 
     return invoke, ainvoke
+
+
+def _report_api_error_to_model(
+    invoke: Callable[..., Any], ainvoke: Callable[..., Any]
+) -> tuple[Callable[..., Any], Callable[..., Any]]:
+    """Give the model a delegated call's API error instead of failing the run.
+
+    ToolNode re-raises every error except invalid arguments, and the wrapped
+    tool's ``handle_tool_error`` turns only a ``ToolException`` into an error
+    ToolMessage, so an API answer such as a missing repository would fail the
+    run. Only an ``ExternalAPICallError`` whose provider returned an HTTP
+    response is converted: the API answered, so the call's outcome is known.
+    A timeout or lost connection, a platform failure and a consent still
+    required after continuation keep ending the run, because the call may
+    have taken effect or the run cannot continue. Returns the sync and async
+    tool functions.
+    """
+
+    @wraps(invoke)
+    def report(**kwargs: Any) -> Any:
+        """Run the call, raising its API error as a ``ToolException``."""
+        try:
+            return invoke(**kwargs)
+        except ExternalAPICallError as error:
+            if error.tool_api_error.http_status is None:
+                raise
+            raise ToolException(str(error)) from error
+
+    @wraps(ainvoke)
+    async def areport(**kwargs: Any) -> Any:
+        """Run the call asynchronously, raising its API error as a ``ToolException``."""
+        try:
+            return await ainvoke(**kwargs)
+        except ExternalAPICallError as error:
+            if error.tool_api_error.http_status is None:
+                raise
+            raise ToolException(str(error)) from error
+
+    return report, areport
 
 
 def _args_schema_with_injected_tool_call_id(args_schema: Any) -> Any:
@@ -2022,7 +2062,8 @@ class App(BaseApp):
         (default: ``"mdb_store"``).
 
         Returns:
-            PlatformCheckpointer instance in AER mode, None otherwise
+            PlatformCheckpointer in AER mode when a URI is configured or durable
+            workflow is enabled; None otherwise.
         """
         if self._runtime.mode == RuntimeMode.AER:
             if self._checkpointer is not None:
@@ -2089,11 +2130,12 @@ class App(BaseApp):
                     raise
                 self._mongo_client = client
             else:
-                # Preserve the long-standing no-URI contract: agents compile a
-                # stateless graph rather than failing every native invocation
-                # on a checkpointer whose native leg cannot exist.
-                logger.warning("MongoDB URI not defined, required for checkpointer")
-                return None
+                if (
+                    self._runtime.agent_config.feature_enabled("durable_workflow")
+                    is not True
+                ):
+                    logger.warning("MongoDB URI not defined, required for checkpointer")
+                    return None
 
             self._checkpointer = PlatformCheckpointer(native=native)
             return self._checkpointer
@@ -2215,8 +2257,8 @@ class App(BaseApp):
 
             oauth_coroutine = None
             if provider:
-                wrapper_func, oauth_coroutine = _with_oauth_task(
-                    wrapper_func, tool_name=tool_name
+                wrapper_func, oauth_coroutine = _report_api_error_to_model(
+                    *_with_oauth_task(wrapper_func, tool_name=tool_name)
                 )
 
             wrapped_tool = StructuredTool.from_function(

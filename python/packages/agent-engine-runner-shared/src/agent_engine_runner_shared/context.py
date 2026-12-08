@@ -30,6 +30,7 @@ Usage:
 
 from __future__ import annotations
 
+import copy
 import threading
 import uuid
 from collections.abc import Iterator
@@ -159,6 +160,37 @@ current_suspend_request: ContextVar[Optional["_SuspendRequestState"]] = ContextV
 )
 
 
+@dataclass
+class RunMetadataState:
+    """Metadata the agent asked to have stamped on every turn recorded for
+    the current run.
+
+    A mutable holder for the same reason as ``_SessionFinishState``: agent
+    code sets it from a copied context or a worker thread, and the AER frame
+    and the durable Memory writer read it later. No lock: ``set`` swaps in a
+    dict that is never mutated afterwards, so a reader sees one whole value.
+    Deep copies both ways, because a value may hold an inner object the
+    caller still has a reference to."""
+
+    _value: Optional[Dict[str, Any]] = None
+
+    def set(self, metadata: Dict[str, Any]) -> None:
+        """Replace the run's metadata; an empty mapping clears it."""
+        self._value = copy.deepcopy(dict(metadata)) or None
+
+    def get(self) -> Optional[Dict[str, Any]]:
+        """Return a copy of the run's metadata, or None when none is set."""
+        value = self._value
+        return copy.deepcopy(value) if value else None
+
+
+# Set only by the AER, which records the run's turns. Tool Pod and Function
+# contexts leave it None, so a call there reports that nothing was stamped.
+current_run_metadata: ContextVar[Optional["RunMetadataState"]] = ContextVar(
+    "current_run_metadata", default=None
+)
+
+
 class SessionFinishStatus(str, Enum):
     """Outcome of a request_session_finish() call."""
 
@@ -184,6 +216,7 @@ ContextTokens = Tuple[
     Token[Optional["_SuspendRequestState"]],
     Token[Optional["OwnerUrlFailureState"]],
     Token[Optional[str]],
+    Token[Optional["RunMetadataState"]],
 ]
 
 
@@ -202,6 +235,7 @@ def set_execution_context(
     owner_url_failure: Optional[OwnerUrlFailureState] = None,
     *,
     trace_id: Optional[str] = None,
+    run_metadata: Optional[RunMetadataState] = None,
 ) -> ContextTokens:
     """
     Set execution context for the current async task.
@@ -219,6 +253,7 @@ def set_execution_context(
         authorization: Optional delegated credential context for tool execution
         payload: Optional opaque caller-provided invocation payload
         oe_owner_url: Optional validated replica-specific OE owner URL for callback fallback
+        run_metadata: Optional holder for the metadata stamped on the run's recorded turns
 
     Returns:
         Tuple of tokens for resetting context later
@@ -246,6 +281,7 @@ def set_execution_context(
     owner_failure_token = current_owner_url_failure.set(
         shared_owner_failure or OwnerUrlFailureState()
     )
+    run_metadata_token = current_run_metadata.set(run_metadata)
     return (
         exec_token,
         wrap_token,
@@ -263,6 +299,7 @@ def set_execution_context(
         suspend_request_token,
         owner_failure_token,
         trace_token,
+        run_metadata_token,
     )
 
 
@@ -290,6 +327,7 @@ def clear_execution_context(tokens: ContextTokens) -> None:
         suspend_request_token,
         owner_failure_token,
         trace_token,
+        run_metadata_token,
     ) = tokens
     current_execution_id.reset(exec_token)
     current_wrapper.reset(wrap_token)
@@ -307,6 +345,7 @@ def clear_execution_context(tokens: ContextTokens) -> None:
     current_session_finish.reset(session_finish_token)
     current_suspend_request.reset(suspend_request_token)
     current_owner_url_failure.reset(owner_failure_token)
+    current_run_metadata.reset(run_metadata_token)
 
 
 def get_current_wrapper() -> Optional[Any]:
@@ -408,6 +447,19 @@ def get_current_payload() -> Dict[str, Any]:
     anywhere in the execution, including tool functions.
     """
     return current_payload.get() or {}
+
+
+def set_current_run_metadata(metadata: Dict[str, Any]) -> bool:
+    """Stamp ``metadata`` on the turns recorded for the current run.
+
+    Returns False where no run records turns (Tool Pod, Function, local dev),
+    so the caller can refuse instead of dropping the value silently.
+    """
+    state = current_run_metadata.get()
+    if state is None:
+        return False
+    state.set(metadata)
+    return True
 
 
 def request_session_finish() -> SessionFinishStatus:

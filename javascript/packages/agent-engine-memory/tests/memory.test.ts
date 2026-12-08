@@ -414,6 +414,14 @@ describe("public semantic history", () => {
   it.each([undefined, "project"])(
     "preserves identity and page metadata for project %s",
     async (projectId) => {
+      const decision = {
+        method: "recency",
+        action: "UPDATE",
+        reason: "newer_source",
+        changed_at: "2026-10-17T12:00:00Z",
+        previous_version_id: "old",
+        version_id: "latest",
+      };
       const page = {
         entries: [
           {
@@ -422,10 +430,12 @@ describe("public semantic history", () => {
             version: 1,
             is_latest: false,
             previous_version_id: "earlier",
+            consolidation_decision: null,
           },
         ],
         count: 1,
         next_cursor: "next",
+        replacement_decision: decision,
       };
       const { fetchImpl, calls } = fakeFetch([{ json: page }]);
       const memory = new Memory({
@@ -457,6 +467,14 @@ describe("public procedural history", () => {
   it.each([undefined, "project"])(
     "preserves identity and page metadata for project %s",
     async (projectId) => {
+      const decision = {
+        method: "recency",
+        action: "UPDATE",
+        reason: "newer_source",
+        changed_at: "2026-10-17T12:00:00Z",
+        previous_version_id: "old",
+        version_id: "latest",
+      };
       const page = {
         entries: [
           {
@@ -465,10 +483,12 @@ describe("public procedural history", () => {
             version: 1,
             is_latest: false,
             previous_version_id: "earlier",
+            consolidation_decision: null,
           },
         ],
         count: 1,
         next_cursor: "next",
+        replacement_decision: decision,
       };
       const { fetchImpl, calls } = fakeFetch([{ json: page }]);
       const memory = new Memory({
@@ -492,6 +512,59 @@ describe("public procedural history", () => {
       expect(url.searchParams.get("cursor")).toBe("opaque+cursor=");
       expect(url.searchParams.get("limit")).toBe("2");
       expect(calls[0].headers.Authorization).toBe("Bearer test-token");
+    },
+  );
+});
+
+describe.each([
+  ["semantic", "withdrawSemantic"],
+  ["procedural", "withdrawProcedural"],
+] as const)("public %s withdrawal", (kind, method) => {
+  it.each([undefined, "project"])(
+    "uses bound owner and project %s",
+    async (projectId) => {
+      const result = {
+        _id: "retired",
+        memory_lineage_id: "lineage",
+        version: 3,
+        is_latest: false,
+        lineage_status: "withdrawn",
+        withdrawn_at: "2026-01-01T00:00:00Z",
+        previous_version_id: "prior",
+      };
+      const { fetchImpl, calls } = fakeFetch([{ json: result }]);
+      const memory = new Memory({
+        baseUrl: "https://memory.test",
+        projectId,
+        serviceAccountToken: "token",
+        fetchImpl,
+      }).bind({ userId: "bound-user" });
+      expect(
+        await memory[method]({
+          memoryId: "latest?foreign",
+          ifVisibility: "shared",
+        }),
+      ).toEqual(result);
+      const url = new URL(calls[0].url);
+      expect(url.pathname).toBe(
+        `${projectId ? "/api/v1/projects/project/memory" : "/api/v1/memory"}/${kind}/latest%3Fforeign/withdraw`,
+      );
+      expect(url.searchParams.get("if_user_id")).toBe("bound-user");
+      expect(url.searchParams.get("if_visibility")).toBe("shared");
+      expect(calls[0].headers.Authorization).toBe("Bearer token");
+      expect(calls[0].method).toBe("POST");
+    },
+  );
+  it.each([403, 404, 409, 422])(
+    "preserves mapped failure status %s",
+    async (status) => {
+      const { fetchImpl } = fakeFetch([
+        { json: { detail: "rejected" }, status },
+      ]);
+      const memory = new Memory({ baseUrl: "https://memory.test", fetchImpl });
+      await expect(
+        memory[method]({ memoryId: "latest", userId: "owner" }),
+      ).rejects.toMatchObject({ status });
     },
   );
 });

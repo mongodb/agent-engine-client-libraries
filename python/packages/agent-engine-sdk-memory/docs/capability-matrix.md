@@ -28,6 +28,7 @@ source's per-backend availability: requesting an endpoint-gapped source raises
 | custom-type `save` / `retrieve` | ✓ flag-gated (see notes) | ✗ without execution context (see notes) | ✓ flag-gated (see notes) |
 | taxonomic search | ✓ | ✓ | ✓ (TenantRuntime) |
 | tool-call/model turn metadata on `record_turn` | ✓ | ✓ | ✗ `MemoryNotSupportedError` |
+| `set_run_metadata` (metadata on the turns the platform records for a run) | ✗ `MemoryNotSupportedError` | ✗ `MemoryNotSupportedError` | ✓ inside an agent run |
 | `get_taxonomic` without `term` (list-by-domain) | ✓ | ✓ | ✗ `MemoryNotSupportedError` |
 | `get_procedural` without `procedure` (list-all) | ✓ | ✓ | ✗ `MemoryNotSupportedError` |
 | create `id` / `has_embedding` fidelity | ✓ | ✓ | partial (bool/doc-id only; often empty id) |

@@ -880,8 +880,56 @@ CUSTOMER_INFO_KEYS = (
 )
 
 
+# A queued semantic write is acknowledged before consolidation finishes.
+# "acknowledged" is an acceptance state, same as queued or pending: the
+# detail is not saved until the operation reaches a terminal success.
+_REJECTED_OPERATION_STATUSES = frozenset({"dead", "failed", "rejected"})
+_SAVED_OPERATION_STATUSES = frozenset({"completed", "saved", "succeeded"})
+_STILL_PROCESSING = (
+    "If a detail was accepted as pending earlier in this conversation and is not listed yet, "
+    "it may still be processing; recall cannot confirm whether a queued write completed or failed."
+)
+
+
 def _customer_info_label(user_id: str, info_key: str) -> str:
     return f"{user_id}_{info_key}"
+
+
+def _customer_info_save_payload(result: Any, info_key: str, user_id: str) -> dict[str, Any]:
+    """Map a semantic-write receipt onto the status the tool reports."""
+    operation_status = getattr(result, "operation_status", None)
+    normalized = operation_status.strip().lower() if isinstance(operation_status, str) else None
+    operation_id = getattr(result, "operation_id", None)
+    memory_id = getattr(result, "id", None)
+    acknowledged = bool(getattr(result, "acknowledged", False))
+    identity = {"info_key": info_key, "user_id": user_id}
+
+    if normalized in _REJECTED_OPERATION_STATUSES or not acknowledged:
+        payload: dict[str, Any] = {
+            "status": "rejected",
+            "error": "Memory write was rejected",
+            **identity,
+        }
+        if normalized:
+            payload["operation_status"] = normalized
+        return payload
+
+    finished = normalized in _SAVED_OPERATION_STATUSES or (
+        bool(memory_id) and not normalized and not operation_id
+    )
+    if finished:
+        return {"status": "saved", **identity}
+
+    payload = {
+        "status": "pending",
+        "message": "Write accepted and still processing. It is not saved yet.",
+        **identity,
+    }
+    if normalized:
+        payload["operation_status"] = normalized
+    if isinstance(operation_id, str) and operation_id:
+        payload["operation_id"] = operation_id
+    return payload
 
 
 def _stored_customer_info_line(user_id: str, info_key: str) -> str | None:
@@ -911,7 +959,11 @@ def save_customer_info(info_key: str, info_value: str) -> str:
     """Save customer information to memory for future conversations.
 
     Use when customer provides personal details, preferences, or any important information.
-    Each piece of information is saved with a unique key, allowing multiple facts per customer.
+    Each piece of information is stored with a unique key, allowing multiple facts per customer.
+
+    The returned status is memory_not_enabled, rejected, unavailable, pending, or saved.
+    pending means the write was accepted and is still processing. Do not tell
+    the customer the detail was saved until the status is saved.
 
     Args:
         info_key: Key identifying what information this is (e.g., "name", "email", "phone",
@@ -930,14 +982,19 @@ def save_customer_info(info_key: str, info_value: str) -> str:
     if not user_id:
         return json.dumps({"status": "error", "error": "No user_id available"})
 
-    from agent_engine_sdk_memory import MemoryNotSupportedError
+    from agent_engine_sdk_memory import (
+        MemoryBadRequestError,
+        MemoryConnectionError,
+        MemoryNotProvisionedError,
+        MemoryNotSupportedError,
+        MemoryServerError,
+    )
 
     # Build descriptive text for semantic search
     profile_text = f"Customer {info_key}: {info_value}"
 
-    # With memory off, a semantic save raises instead of returning an
-    # unacknowledged result (AP-8762). Report it to the model so the turn
-    # completes; remove this guard once AP-8762 settles the SDK behavior.
+    # Memory off raises instead of returning a receipt. A rejected write raises
+    # MemoryBadRequestError. A queued write is only acknowledged.
     try:
         result = app.memory.save_semantic(
             text=profile_text,
@@ -950,11 +1007,25 @@ def save_customer_info(info_key: str, info_value: str) -> str:
             user_id=user_id,
         )
     except MemoryNotSupportedError:
-        return json.dumps({"status": "error", "error": "Memory not enabled"})
+        return json.dumps({"status": "memory_not_enabled", "error": "Memory not enabled"})
+    except MemoryBadRequestError as exc:
+        return json.dumps({"status": "rejected", "error": str(exc), "info_key": info_key})
+    except (MemoryNotProvisionedError, MemoryConnectionError) as exc:
+        return json.dumps({"status": "unavailable", "error": str(exc), "info_key": info_key})
+    except MemoryServerError as exc:
+        if exc.status == 503:
+            return json.dumps(
+                {
+                    "status": "unavailable",
+                    "error": str(exc),
+                    "info_key": info_key,
+                }
+            )
+        raise
 
-    if result.acknowledged:
-        return json.dumps({"status": "saved", "info_key": info_key, "user_id": user_id})
-    return json.dumps({"status": "error", "error": "Memory not enabled"})
+    if result is None:
+        return json.dumps({"status": "memory_not_enabled", "error": "Memory not enabled"})
+    return json.dumps(_customer_info_save_payload(result, info_key, user_id))
 
 
 @app.tool()
@@ -962,6 +1033,8 @@ def recall_customer_info() -> str:
     """Recall stored information about the current customer.
 
     Returns all known information from the customer's profile and past interactions.
+    A detail accepted as pending by save_customer_info may still be processing;
+    recall cannot confirm whether a queued write completed or failed.
     """
     user_id = app.get_current_user_id()
     if not user_id:
@@ -990,7 +1063,9 @@ def recall_customer_info() -> str:
             {
                 "user_id": user_id,
                 "found": False,
-                "message": "No stored information found for this customer.",
+                "message": (
+                    "No stored information is visible for this customer. " + _STILL_PROCESSING
+                ),
             }
         )
 
@@ -999,6 +1074,7 @@ def recall_customer_info() -> str:
             "user_id": user_id,
             "found": True,
             "profile": "\n\n".join(profile_sections),
+            "processing_note": _STILL_PROCESSING,
         }
     )
 
@@ -1427,6 +1503,8 @@ When a customer provides ANY personal details or preferences, save each piece se
 - `save_customer_info("coverage_preference", "Wants comprehensive coverage with low deductible")`
 - `save_customer_info("budget", "Looking for coverage around $150/month")`
 - `save_customer_info("driving_history", "Clean record, no accidents in 5 years")`
+
+If `save_customer_info` returns `pending`, the detail is still processing; do not tell the customer it was saved. If it returns `unavailable`, tell the customer you could not confirm whether the detail was saved because memory is temporarily unavailable. Any other status besides `saved` (such as `memory_not_enabled`, `rejected`, or `error`) means the detail was not saved; tell the customer it was not saved.
 
 ## CRITICAL: Save Conversation Summaries
 You MUST call `save_conversation_summary` immediately after ANY of these events:

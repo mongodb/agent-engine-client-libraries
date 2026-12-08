@@ -30,6 +30,7 @@ import {
   type CustomMemorySaveResult,
   type MemoryChunk,
   type SemanticHistoryPage,
+  type MemoryWithdrawalResult,
   type ProceduralHistoryPage,
   type WriteTurnResult,
 } from "./models.js";
@@ -365,6 +366,14 @@ export class Memory {
     isError?: boolean;
     modelName?: string | null;
     idempotencyKey?: string | null;
+    /**
+     * When the turn happened, for turns recorded after the fact such as an
+     * imported history. Extraction reads it as the message date, so "last
+     * Friday" resolves against it. Defaults to the time of the write. A
+     * memory server released before this option ignores it and stores the
+     * turn under the time of the write.
+     */
+    occurredAt?: Date | null;
   }): Promise<WriteTurnResult> {
     const resolved = this.resolve({ sessionId: args.sessionId });
     return this.runtime.recordTurn({
@@ -378,6 +387,7 @@ export class Memory {
       toolName: args.toolName,
       isError: args.isError,
       modelName: args.modelName,
+      occurredAt: args.occurredAt,
       // Auto-generate per call when omitted so transport-level retries beneath
       // this call are protected; cross-call dedupe needs a caller-supplied key.
       idempotencyKey: args.idempotencyKey ?? randomUUID(),
@@ -450,6 +460,39 @@ export class Memory {
       label: args.label,
       userId: resolved.userId,
       visibility: args.visibility,
+    });
+  }
+
+  /** Retire the semantic lineage and exclude it from default retrieval. */
+  async withdrawSemantic(args: {
+    memoryId: string;
+    userId?: string | null;
+    ifVisibility?: string | null;
+  }): Promise<MemoryWithdrawalResult> {
+    const resolved = this.resolve({
+      userId: args.userId,
+      required: ["userId"],
+    });
+    return this.requireClient().withdrawSemantic({
+      memoryId: args.memoryId,
+      ifUserId: resolved.userId,
+      ifVisibility: args.ifVisibility,
+    });
+  }
+
+  async withdrawProcedural(args: {
+    memoryId: string;
+    userId?: string | null;
+    ifVisibility?: string | null;
+  }): Promise<MemoryWithdrawalResult> {
+    const resolved = this.resolve({
+      userId: args.userId,
+      required: ["userId"],
+    });
+    return this.requireClient().withdrawProcedural({
+      memoryId: args.memoryId,
+      ifUserId: resolved.userId,
+      ifVisibility: args.ifVisibility,
     });
   }
 

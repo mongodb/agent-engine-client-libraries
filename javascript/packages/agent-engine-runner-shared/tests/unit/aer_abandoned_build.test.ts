@@ -10,9 +10,11 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { AERServer } from "../../src/index.js";
-import type { DrainRegistry } from "../../src/server/drain.js";
-import { TimeoutError } from "../../src/timeout.js";
+import { AERServer, type ExecuteRequest } from "../../src/index.js";
+import {
+  DRAIN_ABORT_REASON,
+  type DrainRegistry,
+} from "../../src/server/drain.js";
 
 interface AerPrivates {
   readonly drainRegistry: DrainRegistry;
@@ -24,7 +26,7 @@ interface AerPrivates {
     executionId: string,
     agentInput: unknown,
     ctx: unknown,
-    timeoutMs?: number,
+    drainSignal: AbortSignal,
   ) => Promise<unknown>;
   trackAbandonedBuild: (executionId: string, build: Promise<unknown>) => void;
   endWorkForExecution: (executionId: string) => void;
@@ -146,8 +148,63 @@ describe("an abandoned per-execution build", () => {
   });
 });
 
+describe("a drain during a build that ignores the signal", () => {
+  test("releases the execution as cancelled and keeps the live build owned", async () => {
+    vi.stubEnv("RUNNER_ABANDONED_BUILD_GRACE", "60");
+    const server = makeServer() as AerPrivates & {
+      chunkSeq: Map<string, number>;
+      durableAckSenders: Map<string, unknown>;
+      ownerCallbackUrl: Map<string, string>;
+      sendStreamChunk: ReturnType<typeof vi.fn>;
+      reportCallback: ReturnType<typeof vi.fn>;
+      doHandleExecute: (request: ExecuteRequest) => Promise<unknown>;
+    };
+    server.chunkSeq = new Map();
+    server.durableAckSenders = new Map();
+    server.ownerCallbackUrl = new Map();
+    server.sendStreamChunk = vi.fn().mockResolvedValue(undefined);
+    server.reportCallback = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(server, "exitForUnsettledBuild").mockImplementation(() => {});
+
+    const executionId = "exec-stalled-build";
+    const entered = deferred();
+    server.runtime = {
+      buildGraph: () => {
+        entered.settle();
+        return new Promise<void>(() => {});
+      },
+    };
+    server.drainRegistry.beginWork(executionId);
+
+    const pending = server.doHandleExecute({
+      execution_id: executionId,
+      message: "hi",
+      platform_api_url: "http://oe:8000",
+    } as ExecuteRequest);
+    await entered.promise;
+    server.drainRegistry.apply({
+      request_id: "req-drain-build",
+      execution_id: executionId,
+      reason: "execution_cancelled",
+      deadline_at_ms: Date.now() + 5000,
+    });
+
+    const outcome = await Promise.race([
+      pending,
+      flush(1000).then(() => "still waiting on the build"),
+    ]);
+
+    expect(outcome).toEqual({ status: "cancelled" });
+    expect(server.abandonedBuilds.has(executionId)).toBe(true);
+    expect(
+      server.sendStreamChunk.mock.calls.filter((call) => call[2] === "error"),
+    ).toHaveLength(0);
+    expect(server.reportCallback).not.toHaveBeenCalled();
+  });
+});
+
 describe("buildGraphForInvocation", () => {
-  test("bounds the caller, keeps the work owned, and recovers on settlement", async () => {
+  test("a drain releases the caller, keeps the work owned, and recovers on settlement", async () => {
     vi.stubEnv("RUNNER_ABANDONED_BUILD_GRACE", "60");
     const server = makeServer();
     const executionId = "exec-1";
@@ -159,10 +216,15 @@ describe("buildGraphForInvocation", () => {
       .spyOn(server, "exitForUnsettledBuild")
       .mockImplementation(() => {});
 
-    // The caller gets a bounded error rather than waiting on the build.
-    await expect(
-      server.buildGraphForInvocation(executionId, {}, {}, 10),
-    ).rejects.toBeInstanceOf(TimeoutError);
+    const drain = new AbortController();
+    const pending = server.buildGraphForInvocation(
+      executionId,
+      {},
+      {},
+      drain.signal,
+    );
+    drain.abort(DRAIN_ABORT_REASON);
+    await expect(pending).rejects.toThrow(/drained/);
 
     // The live build is now owned, so ending the request cannot report the
     // execution idle while author code runs.
@@ -180,30 +242,17 @@ describe("buildGraphForInvocation", () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
-  test("takes the pod out of service when the bounded build never settles", async () => {
-    vi.stubEnv("RUNNER_ABANDONED_BUILD_GRACE", "0.01");
-    const server = makeServer();
-    const executionId = "exec-never";
-    server.drainRegistry.beginWork(executionId);
-    server.runtime = { buildGraph: () => new Promise<void>(() => {}) };
-    const exit = vi
-      .spyOn(server, "exitForUnsettledBuild")
-      .mockImplementation(() => {});
-
-    await expect(
-      server.buildGraphForInvocation(executionId, {}, {}, 10),
-    ).rejects.toBeInstanceOf(TimeoutError);
-    await flush(30);
-
-    expect(exit).toHaveBeenCalledWith(executionId);
-  });
-
   test("leaves a global agent alone: no build, no tracking", async () => {
     const server = makeServer();
     server.runtime = { buildGraph: async () => undefined };
 
     await expect(
-      server.buildGraphForInvocation("exec-global", {}, {}, 10),
+      server.buildGraphForInvocation(
+        "exec-global",
+        {},
+        {},
+        new AbortController().signal,
+      ),
     ).resolves.toBeUndefined();
     expect(server.abandonedBuilds.size).toBe(0);
   });

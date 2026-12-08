@@ -707,7 +707,8 @@ override, no project scoping). Otherwise the existing
 
 **Returns**:
 
-  PlatformCheckpointer instance in AER mode, None otherwise
+  PlatformCheckpointer in AER mode when a URI is configured or durable
+  workflow is enabled; None otherwise.
 
 <a id="agent_engine_sdk_langgraph.runtime.App.close"></a>
 

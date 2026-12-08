@@ -266,6 +266,18 @@ describe("durable OAuth consent", () => {
     expect(memory.synchronizeTool).not.toHaveBeenCalled();
   });
 
+  test("lets a replacement attempt pause on the wait again after a lost runner", async () => {
+    const history = new History(() => CHALLENGE);
+    history.install();
+    registerSuspendHandler((value) => {
+      throw new Paused(value);
+    });
+
+    const wait = await pauseForConsent(history);
+
+    expect(wait["on_unknown_outcome"]).toBe("UNKNOWN_OUTCOME_POLICY_RERUN");
+  });
+
   test("after the answer, runs the resource once and records its result", async () => {
     const resource = { kind: "authorization_required", repos: ["teal"] };
     const history = new History(() =>

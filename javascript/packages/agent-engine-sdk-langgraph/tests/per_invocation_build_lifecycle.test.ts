@@ -1,23 +1,6 @@
 /**
  * Composed lifecycle coverage for an opted-in build, driven through the real
  * AER /execute route with a real App and its registry mutex.
- *
- * This file exists because the focused unit tests next to it supply each
- * connection themselves: they stub the runtime's buildGraph, call the build
- * helper directly, end drain work by hand, and no-op the exit. That leaves the
- * production wiring between the invocation deadline, the route's drain
- * cleanup, and the fatal path unobserved. Everything here goes through
- * `fastify.inject` on the registered routes so those connections are exercised:
- *
- *   - removing the AER's deadline abort leaves ctx.signal live, so the expired
- *     queued invocation enters the builder and the `entered` assertion fails
- *   - ending drain work immediately instead of deferring it fails the
- *     `endWork` assertion while the build is live
- *   - dropping the fatal call from exitForUnsettledBuild fails the exit-code
- *     and termination-message assertions
- *
- * The modules are re-imported per test because the execution timeout and the
- * abandonment grace are read when the AER module loads.
  */
 
 import { spawnSync } from "node:child_process";
@@ -35,8 +18,6 @@ import {
 } from "@langchain/langgraph";
 import Fastify from "fastify";
 import { afterEach, describe, expect, test, vi } from "vitest";
-
-const EXECUTION_TIMEOUT_SECONDS = 0.3;
 
 const NEVER_SETTLES_FIXTURE = fileURLToPath(
   new URL("./fixtures/per_invocation_never_settles.mjs", import.meta.url),
@@ -73,13 +54,9 @@ interface ServerHarness {
   reportCallback: unknown;
 }
 
-async function loadModules(
-  graceSeconds: number,
-  executionTimeoutSeconds: number = EXECUTION_TIMEOUT_SECONDS,
-) {
+async function loadModules(graceSeconds: number) {
   vi.resetModules();
   vi.stubEnv("RUNNER_MODE", "aer");
-  vi.stubEnv("RUNNER_EXECUTION_TIMEOUT", String(executionTimeoutSeconds));
   vi.stubEnv("RUNNER_ABANDONED_BUILD_GRACE", String(graceSeconds));
   vi.stubEnv("OE_URL", "http://oe.test:8000");
   delete process.env["APP_ID"];
@@ -181,7 +158,7 @@ afterEach(() => {
 });
 
 describe("opted-in build lifecycle through the AER route", () => {
-  test("bounds an expired build, refuses an expired queued one, and recovers after settlement", async () => {
+  test("releases a drained build that ignores its signal, keeps it owned, and serves the queued one after settlement", async () => {
     const { shared, App } = await loadModules(30);
     const app = new App({ appName: "test-agent" });
 
@@ -220,93 +197,43 @@ describe("opted-in build lifecycle through the AER route", () => {
         },
       });
 
-    // A holds the build lock and runs past its invocation deadline.
     const a = post("exec-a");
     await waitFor(() => entered.includes("exec-a"));
 
-    // B queues behind A and also reaches its own deadline while waiting.
     const b = post("exec-b");
-    await waitFor(() => server.abandonedBuilds.has("exec-a"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    server.drainRegistry.apply({
+      execution_id: "exec-a",
+      request_id: "req-drain-a",
+      reason: "execution_cancelled",
+      deadline_at_ms: Date.now() + 5000,
+    } as never);
+
+    const aResponse = await a;
+    expect(aResponse.statusCode).toBe(200);
+    expect(JSON.parse(aResponse.body)).toEqual({ status: "cancelled" });
 
     // A is live, so its execution must stay registered as drain work.
     expect(server.abandonedBuilds.has("exec-a")).toBe(true);
     expect(endWork).not.toHaveBeenCalledWith("exec-a");
-
-    // Both callers get a bounded error rather than waiting on the build, and
-    // both are reported as the deadline breach they are rather than as generic
-    // 500s.
-    const [aResponse, bResponse] = await Promise.all([a, b]);
-    expect(aResponse.statusCode).toBe(504);
-    expect(bResponse.statusCode).toBe(504);
-    // B never entered the builder: its deadline had passed when the lock freed.
-    expect(entered).toEqual(["exec-a"]);
 
     // Releasing A settles it, which releases both the lock and its drain work.
     releaseA();
     await waitFor(() => !server.abandonedBuilds.has("exec-a"));
     expect(endWork).toHaveBeenCalledWith("exec-a");
 
-    // C arrives with a live deadline, so it builds and is actually served: the
-    // graph materializes and executes, which builder entry alone would not show.
-    const c = await post("exec-c");
-    expect(c.statusCode).toBe(200);
-    expect(built).toContain("exec-c");
-    expect(entered).toEqual(["exec-a", "exec-c"]);
+    const bResponse = await b;
+    expect(bResponse.statusCode).toBe(200);
+    expect(JSON.parse(bResponse.body)).toMatchObject({ status: "completed" });
+    expect(built).toEqual(["exec-a", "exec-b"]);
 
     await fastify.close();
   }, 20000);
 });
 
-describe("a builder that honors the invocation deadline", () => {
-  test("reports the deadline as a timeout rather than a generic failure", async () => {
-    const { shared, App } = await loadModules(30);
-    const app = new App({ appName: "test-agent" });
-    app.entrypoint(
-      async (_input: unknown, ctx: unknown) => {
-        // Abort-aware author I/O: it rejects on the signal rather than running
-        // past the deadline, so the failure arrives as an ordinary error and
-        // only the controller says it was the deadline.
-        await new Promise<never>((_resolve, reject) => {
-          (ctx as { signal: AbortSignal }).signal.addEventListener(
-            "abort",
-            () => reject(new Error("aborted")),
-          );
-        });
-        return compiledGraph("unreachable");
-      },
-      { loadStrategy: "per-execution" },
-    );
-
-    const server = makeServer(shared, app);
-    const fastify = Fastify();
-    server.registerRoutes(fastify);
-    await fastify.ready();
-
-    const response = await fastify.inject({
-      method: "POST",
-      url: "/execute",
-      payload: {
-        execution_id: "exec-cooperative",
-        message: "hi",
-        platform_api_url: "http://oe.test:8000",
-      },
-    });
-
-    expect(response.statusCode).toBe(504);
-    const sendChunk = (server as unknown as { sendStreamChunk: unknown })
-      .sendStreamChunk as { mock: { calls: unknown[][] } };
-    const errorChunks = sendChunk.mock.calls.filter(
-      (args) => args[2] === "error",
-    );
-    expect(errorChunks).toHaveLength(1);
-    expect(errorChunks[0]?.[5]).toEqual({ error_code: "run_timeout" });
-
-    await fastify.close();
-  }, 20000);
-});
-
-describe("a queued build that is drained before its deadline", () => {
-  test("acknowledges the cancellation instead of reporting a timeout", async () => {
+describe("a queued build that is drained", () => {
+  test("acknowledges the cancellation without entering the builder", async () => {
     const { shared, App } = await loadModules(30);
     const app = new App({ appName: "test-agent" });
     const entered: string[] = [];
@@ -344,7 +271,6 @@ describe("a queued build that is drained before its deadline", () => {
     const a = post("exec-a");
     await waitFor(() => entered.includes("exec-a"));
 
-    // B queues behind A and is then drained, well before its deadline.
     const b = post("exec-b");
     await new Promise((resolve) => setTimeout(resolve, 10));
     server.drainRegistry.apply({
@@ -355,8 +281,6 @@ describe("a queued build that is drained before its deadline", () => {
     } as never);
 
     const bResponse = await b;
-    // A drained invocation is a cancellation, not a deadline breach: no
-    // timeout-coded chunk, no 504.
     expect(bResponse.statusCode).toBe(200);
     expect(JSON.parse(bResponse.body)).toEqual({ status: "cancelled" });
     expect(entered).toEqual(["exec-a"]);
@@ -374,8 +298,7 @@ describe("a queued build that is drained before its deadline", () => {
 
 describe("a running build whose invocation is stopped", () => {
   test("acknowledges the cancellation without starting author preparation", async () => {
-    // Roomier deadline so the drain and the release both land before it.
-    const { shared, App } = await loadModules(30, 3);
+    const { shared, App } = await loadModules(30);
     const app = new App({ appName: "test-agent" });
 
     const prepared: number[] = [];
@@ -426,8 +349,6 @@ describe("a running build whose invocation is stopped", () => {
     const response = await pending;
     expect(response.statusCode).toBe(200);
     expect(JSON.parse(response.body)).toEqual({ status: "cancelled" });
-    // The build settled normally, so without the post-settlement recheck the
-    // author's input-preparation hook would have run after the Stop.
     expect(prepared).toEqual([]);
     const sendChunk = (server as unknown as { sendStreamChunk: unknown })
       .sendStreamChunk as { mock: { calls: unknown[][] } };
@@ -538,7 +459,6 @@ describe("fatal withdrawal through the AER route", () => {
       env: {
         ...process.env,
         RUNNER_MODE: "aer",
-        RUNNER_EXECUTION_TIMEOUT: "0.2",
         RUNNER_ABANDONED_BUILD_GRACE: "0.05",
         OE_URL: "http://oe.test:8000",
         TERMINATION_LOG_PATH: terminationLog,

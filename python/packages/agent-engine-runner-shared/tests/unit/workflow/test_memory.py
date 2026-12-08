@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
+from agent_engine_runner_shared.context import RunMetadataState
 from agent_engine_runner_shared.generated.workflow.v1.activity_pb2 import (
     ActivityContext,
     ActivityMemoryCommand,
@@ -146,3 +148,95 @@ def test_interrupted_shaped_tool_data_remains_content() -> None:
 
     (write,) = client.commands[0].memory_writes
     assert json.loads(write.payload_json)["content"] == "{'interrupted': True}"
+
+
+def _payloads(command: ActivityMemoryCommand) -> list[dict]:
+    return [json.loads(write.payload_json) for write in command.memory_writes]
+
+
+def test_run_metadata_is_stamped_on_user_assistant_and_tool_turns() -> None:
+    run_metadata = RunMetadataState()
+    run_metadata.set({"tenant": "acme", "tier": 2})
+    memory = DurableMemoryState("hello", run_metadata)
+    client = _Client()
+
+    memory.synchronize_llm(client, _context(), {"content": "hi"}, user_id="user-1")
+    memory.synchronize_tool(
+        client,
+        _context(),
+        "sunny",
+        user_id="user-1",
+        tool_call_id="call-1",
+        tool_name="lookup",
+    )
+
+    payloads = [*_payloads(client.commands[0]), *_payloads(client.commands[1])]
+    assert [payload["role"] for payload in payloads] == ["user", "assistant", "tool"]
+    assert [payload["metadata"] for payload in payloads] == [{"tenant": "acme", "tier": 2}] * 3
+
+
+def test_unchanged_nested_run_metadata_reaches_every_turn_write_without_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run_metadata = RunMetadataState()
+    run_metadata.set({"product": "apple", "customer": {"tier": "gold"}})
+    memory = DurableMemoryState("hello", run_metadata)
+    client = _Client()
+
+    with caplog.at_level(logging.WARNING):
+        memory.synchronize_llm(client, _context(), {"content": "first"}, user_id="user-1")
+        memory.synchronize_llm(client, _context(), {"content": "second"}, user_id="user-1")
+
+    payloads = [*_payloads(client.commands[0]), *_payloads(client.commands[1])]
+    assert [payload["metadata"] for payload in payloads] == [
+        {"product": "apple", "customer": {"tier": "gold"}}
+    ] * 3
+    assert "Run metadata changed" not in caplog.text
+
+
+def test_turns_carry_no_metadata_field_when_the_run_sets_none() -> None:
+    memory = DurableMemoryState("hello", RunMetadataState())
+    client = _Client()
+
+    memory.synchronize_llm(client, _context(), {"content": "hi"}, user_id="user-1")
+
+    assert all("metadata" not in payload for payload in _payloads(client.commands[0]))
+
+
+def test_metadata_changed_after_first_recorded_turn_warns_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run_metadata = RunMetadataState()
+    memory = DurableMemoryState("hello", run_metadata)
+    client = _Client()
+
+    with caplog.at_level(logging.WARNING):
+        memory.synchronize_llm(client, _context(), {"content": "first"}, user_id="user-1")
+        run_metadata.set({"tenant": "acme"})
+        memory.synchronize_llm(client, _context(), {"content": "second"}, user_id="user-1")
+        run_metadata.set({"tenant": "globex"})
+        memory.synchronize_llm(client, _context(), {"content": "third"}, user_id="user-1")
+
+    warnings = [r for r in caplog.records if "Run metadata changed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "metadata" not in _payloads(client.commands[0])[0]
+    assert _payloads(client.commands[2])[0]["metadata"] == {"tenant": "globex"}
+
+
+def test_metadata_set_before_first_recorded_turn_does_not_warn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run_metadata = RunMetadataState()
+    memory = DurableMemoryState(None, run_metadata)
+    client = _Client()
+
+    with caplog.at_level(logging.WARNING):
+        # An activity that records nothing does not fix the run's metadata.
+        memory.synchronize_tool(
+            client, _context(), None, user_id="user-1", tool_call_id=None, tool_name="lookup"
+        )
+        run_metadata.set({"tenant": "acme"})
+        memory.synchronize_llm(client, _context(), {"content": "first"}, user_id="user-1")
+        memory.synchronize_llm(client, _context(), {"content": "second"}, user_id="user-1")
+
+    assert "Run metadata changed" not in caplog.text

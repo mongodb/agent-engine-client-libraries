@@ -9,7 +9,7 @@ Integration tests need a way to deterministically trigger specific SDK code path
 | Input | Behavior | SDK path exercised |
 |-------|----------|--------------------|
 | `__fail__` | `raise RuntimeError("Deliberate test failure")` | Error reporting, execution → `error` status |
-| `__slow__` | `time.sleep(30)` | Timeout handling (`RUNNER_EXECUTION_TIMEOUT`) |
+| `__slow__` | `time.sleep(30)` | Long-running turns and run-limit handling |
 | `__slow__:N` | `time.sleep(N)` for N seconds | Configurable timeout testing |
 | `__review__` | `app.suspend(reason="awaiting_human_review")` | HITL suspend/resume flow |
 | Any city name | Returns `"{city}: 22°F"` + writes to semantic memory | Basic invoke, tool logging, memory persistence |

@@ -2,7 +2,7 @@
 OTLP/HTTP wire-format integration test.
 
 Makes a real HTTP call to a local receiver, so it lives here rather than in
-tests/unit — see docs/testing.md ("Mock external dependencies (DB, LLM
+tests/unit — see docs/testing/README.md ("Mock external dependencies (DB, LLM
 providers, HTTP calls)").
 """
 

@@ -52,6 +52,7 @@ import {
   type CustomMemorySaveResult,
   type MemoryChunk,
   type SemanticHistoryPage,
+  type MemoryWithdrawalResult,
   type ProceduralHistoryPage,
   type WriteTurnResult,
 } from "../models.js";
@@ -238,6 +239,7 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
         toolName: args.toolName,
         isError: args.isError,
         idempotencyKey: args.idempotencyKey,
+        occurredAt: args.occurredAt,
       });
       return WriteTurnResultSchema.parse(r);
     } catch (e) {
@@ -386,6 +388,34 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
         label: args.label,
         userId: args.userId,
         visibility: args.visibility,
+      });
+    } catch (e) {
+      throw this.mapError(e, false);
+    }
+  }
+
+  async withdrawSemantic(
+    args: Parameters<MemoryCrudClient["withdrawSemantic"]>[0],
+  ): Promise<MemoryWithdrawalResult> {
+    try {
+      return await this.retry.withdrawSemantic({
+        orgId: EMPTY_ORG,
+        projectId: EMPTY_PROJECT,
+        ...args,
+      });
+    } catch (e) {
+      throw this.mapError(e, false);
+    }
+  }
+
+  async withdrawProcedural(
+    args: Parameters<MemoryCrudClient["withdrawProcedural"]>[0],
+  ): Promise<MemoryWithdrawalResult> {
+    try {
+      return await this.retry.withdrawProcedural({
+        orgId: EMPTY_ORG,
+        projectId: EMPTY_PROJECT,
+        ...args,
       });
     } catch (e) {
       throw this.mapError(e, false);

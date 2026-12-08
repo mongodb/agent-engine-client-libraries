@@ -8,9 +8,6 @@
  * makes the exit code and the message observable without replacing
  * process.exit, which in turn is what kept the in-process version from
  * producing a trustworthy signal.
- *
- * The parent supplies RUNNER_ABANDONED_BUILD_GRACE, RUNNER_EXECUTION_TIMEOUT,
- * OE_URL, RUNNER_MODE and TERMINATION_LOG_PATH.
  */
 
 import Fastify from "fastify";
@@ -23,10 +20,18 @@ import { App } from "../../dist/index.js";
 
 setTerminationLogPathForTest(process.env["TERMINATION_LOG_PATH"]);
 
-const app = new App({ appName: "test-agent" });
-app.entrypoint(async () => new Promise(() => {}), {
-  loadStrategy: "per-execution",
+let markEntered;
+const entered = new Promise((resolve) => {
+  markEntered = resolve;
 });
+const app = new App({ appName: "test-agent" });
+app.entrypoint(
+  async () => {
+    markEntered();
+    return new Promise(() => {});
+  },
+  { loadStrategy: "per-execution" },
+);
 
 const server = Object.create(AERServer.prototype);
 server.runtime = {
@@ -71,3 +76,11 @@ fastify
     },
   })
   .catch(() => {});
+
+await entered;
+server.drainRegistry.apply({
+  request_id: "req-drain-never",
+  execution_id: "exec-never",
+  reason: "execution_cancelled",
+  deadline_at_ms: Date.now() + 5000,
+});

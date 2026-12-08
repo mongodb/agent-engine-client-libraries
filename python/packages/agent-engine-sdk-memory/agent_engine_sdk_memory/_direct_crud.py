@@ -128,6 +128,46 @@ class _EmptyTenancyCrudClient:
         entries = self._t.json_object(resp, "get semantic").get("entries", [])
         return entries[0] if entries else None
 
+    def withdraw_semantic(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = dict(_EMPTY_TENANCY)
+        if if_user_id is not None:
+            params["if_user_id"] = if_user_id
+            params["user_id"] = if_user_id
+        if if_visibility is not None:
+            params["if_visibility"] = if_visibility
+        response = self._t.post(
+            f"{self._base}/semantic/{quote_path_segment(memory_id)}/withdraw",
+            {**_EMPTY_TENANCY, "user_id": if_user_id, "visibility": if_visibility},
+            params=params,
+        )
+        return self._t.json_object(response, "withdraw semantic")
+
+    def withdraw_procedural(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = dict(_EMPTY_TENANCY)
+        if if_user_id is not None:
+            params["if_user_id"] = if_user_id
+            params["user_id"] = if_user_id
+        if if_visibility is not None:
+            params["if_visibility"] = if_visibility
+        response = self._t.post(
+            f"{self._base}/procedural/{quote_path_segment(memory_id)}/withdraw",
+            {**_EMPTY_TENANCY, "user_id": if_user_id, "visibility": if_visibility},
+            params=params,
+        )
+        return self._t.json_object(response, "withdraw procedural")
+
     def get_semantic_history(
         self,
         *,

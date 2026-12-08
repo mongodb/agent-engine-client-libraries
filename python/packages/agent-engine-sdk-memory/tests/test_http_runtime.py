@@ -119,6 +119,26 @@ def test_record_turn_omits_none_optionals():
     assert "agent_id" not in body
     assert "idempotency_key" not in body
     assert "metadata" not in body
+    assert "occurred_at" not in body
+
+
+def test_record_turn_forwards_occurred_at():
+    rec = _Recorder()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rec.requests.append(request)
+        return httpx.Response(201, json={"id": "t", "session_id": "s", "turn_seq": 1})
+
+    rt = _gateway_runtime(handler)
+    rt.record_turn(
+        role="user",
+        content="hi",
+        session_id="s",
+        user_id="u",
+        occurred_at="2024-03-01T09:30:00Z",
+    )
+
+    assert json.loads(rec.requests[-1].content)["occurred_at"] == "2024-03-01T09:30:00Z"
 
 
 def test_record_turn_forwards_metadata():

@@ -183,6 +183,27 @@ describe("classifyToolAPIError — envelope", () => {
     expect(nativeResult?.toolApiError.reason).toBe("Daily limit reached");
   });
 
+  test("reports Atlas detail instead of the status-text reason", async () => {
+    // Atlas's own envelope: `reason` is only the status text; `detail` says why.
+    const result = await classifyToolAPIError(
+      nativeResponseError(400, {
+        detail: "Invalid attribute regionName specified.",
+        error: 400,
+        errorCode: "INVALID_ATTRIBUTE",
+        parameters: ["regionName"],
+        reason: "Bad Request",
+      }),
+      "atlas",
+    );
+    expect(result?.toolApiError.error_code).toBe("INVALID_ATTRIBUTE");
+    expect(result?.toolApiError.reason).toBe(
+      "Invalid attribute regionName specified.",
+    );
+    expect(result?.message).toBe(
+      "atlas API call failed: HTTP 400 UNKNOWN — Invalid attribute regionName specified.",
+    );
+  });
+
   test("bounds error_code to 128 and reason to 256", async () => {
     const result = await classifyToolAPIError(
       axiosError(429, { errorCode: "x".repeat(200), reason: "y".repeat(300) }),
@@ -338,7 +359,7 @@ describe("classifyToolAPIError — security", () => {
       nativeResponseError(429, {
         errorCode: "err_code",
         reason: "rate limited",
-        detail: "secret_internal_details",
+        internal: "secret_internal_details",
         parameters: { api_key: "sk-1234567890" },
       }),
     );
@@ -346,7 +367,7 @@ describe("classifyToolAPIError — security", () => {
     expect(json).not.toContain("secret_internal_details");
     expect(json).not.toContain("sk-1234567890");
     expect(json).not.toContain("api_key");
-    expect(json).not.toContain('"detail"');
+    expect(json).not.toContain('"internal"');
     expect(json).not.toContain('"parameters"');
   });
 

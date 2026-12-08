@@ -17,7 +17,6 @@ import {
 } from "../../src/index.js";
 import {
   POLICY_DENIED_ERROR_CODE,
-  RUN_TIMEOUT_ERROR_CODE,
   TIMEOUT_ERROR_CODE,
 } from "../../src/server/chunk_types.js";
 import type { DrainRegistry } from "../../src/server/drain.js";
@@ -164,45 +163,6 @@ describe("AER timeout structured signal", () => {
       expect(callbackArgs.metadata).toEqual(meta);
     },
   );
-
-  test("a run deadline emits a distinct error chunk and callback", async () => {
-    const server = makeServer();
-    server.executeViaAgentStream = vi.fn(
-      (_agent: unknown, ctx: { signal: AbortSignal }) =>
-        new Promise<never>((_resolve, reject) => {
-          ctx.signal.addEventListener(
-            "abort",
-            () => reject(ctx.signal.reason),
-            {
-              once: true,
-            },
-          );
-        }),
-    ) as unknown as typeof server.executeViaAgentStream;
-
-    vi.useFakeTimers();
-    try {
-      const pending = server
-        .doHandleExecute(makeRequest("exec-run-timeout"))
-        .catch((error: unknown) => error);
-      const timeoutMs =
-        (Number(process.env["RUNNER_EXECUTION_TIMEOUT"]) || 3600) * 1000;
-      await vi.advanceTimersByTimeAsync(timeoutMs + 1);
-      expect(await pending).toMatchObject({ statusCode: 504 });
-    } finally {
-      vi.useRealTimers();
-    }
-
-    const errCalls = server.sendStreamChunk.mock.calls.filter(
-      (call) => call[2] === "error",
-    );
-    expect(errCalls).toHaveLength(1);
-    expect(errCalls[0]?.[5]).toEqual({ error_code: RUN_TIMEOUT_ERROR_CODE });
-    expect(server.reportCallback).toHaveBeenCalledTimes(1);
-    expect(server.reportCallback.mock.calls[0]?.[3]).toMatchObject({
-      metadata: { error_code: RUN_TIMEOUT_ERROR_CODE },
-    });
-  });
 
   test("a timeout is not tagged as a policy denial", async () => {
     const server = makeServer();

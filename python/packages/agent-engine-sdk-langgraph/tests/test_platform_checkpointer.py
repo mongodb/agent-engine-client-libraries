@@ -394,6 +394,30 @@ class TestPlatformCheckpointerRouting:
         with pytest.raises(RuntimeError, match="native_checkpoint"):
             saver.get_next_version(None)
 
+    def test_durable_scratch_works_without_native_saver(self) -> None:
+        from agent_engine_runner_shared import RuntimeMode
+        from agent_engine_runner_shared.agent_config import (
+            AgentFeatureConfig,
+            RuntimeAgentConfig,
+        )
+
+        from agent_engine_sdk_langgraph import App
+
+        app = App(app_name="Test Agent")
+        app._runtime = MagicMock()
+        app._runtime.mode = RuntimeMode.AER
+        app._runtime.mongodb_uri = None
+        app._runtime.agent_config = RuntimeAgentConfig(
+            features=AgentFeatureConfig(durable_workflow=True)
+        )
+        saver = app.checkpointer()
+        assert isinstance(saver, PlatformCheckpointer)
+        assert saver.native is None
+
+        with attempt_context_scope(_attempt()):
+            _put(saver, "thread-1", "durable-state")
+            assert _get_value(saver, "thread-1") == "durable-state"
+
     def test_durable_scratch_is_isolated_by_fenced_attempt(self) -> None:
         native = InMemorySaver()
         saver = PlatformCheckpointer(native=native)
@@ -1146,6 +1170,98 @@ def _compiled_graph(saver: PlatformCheckpointer) -> Any:
 
 
 class TestOneCompiledGraphMixedAuthority:
+    @pytest.mark.anyio
+    async def test_no_uri_native_and_durable_invocations_remain_isolated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_engine_runner_shared import RuntimeMode
+        from agent_engine_runner_shared.agent_config import (
+            AgentFeatureConfig,
+            RuntimeAgentConfig,
+        )
+        from agent_engine_sdk import AgentInput, AgentOutput
+
+        from agent_engine_sdk_langgraph import App
+        from agent_engine_sdk_langgraph import platform_checkpointer as module
+
+        app = App(app_name="Test Agent")
+        app._runtime = MagicMock()
+        app._runtime.mode = RuntimeMode.AER
+        app._runtime.mongodb_uri = None
+        app._runtime.agent_config = RuntimeAgentConfig(
+            features=AgentFeatureConfig(durable_workflow=True)
+        )
+        saver = app.checkpointer()
+        assert isinstance(saver, PlatformCheckpointer)
+        assert saver.native is None
+
+        class State(TypedDict):
+            messages: Annotated[list[Any], add_messages]
+
+        graph: StateGraph[Any] = StateGraph(State)
+
+        async def respond(state: State) -> dict[str, Any]:
+            await asyncio.sleep(0.01)
+            return {
+                "messages": [
+                    AIMessage(content=f"reply:{state['messages'][-1].content}")
+                ]
+            }
+
+        graph.add_node("respond", respond)
+        graph.add_edge(START, "respond")
+        graph.add_edge("respond", END)
+        compiled = graph.compile(checkpointer=saver)
+        agent = LangGraphBaseAgent(compiled)
+        client = _WorkflowClient()
+        monkeypatch.setattr(module, "AsyncWorkflowClient", lambda _: client)
+        ctx = RequestContext(user_id="user-1", session_id="session-1")
+
+        async def durable_run() -> AgentOutput:
+            token = current_oe_url.set("http://oe")
+            try:
+                with attempt_context_scope(_attempt()):
+                    return await agent.invoke(
+                        ctx, AgentInput(payload={"message": "durable"})
+                    )
+            finally:
+                current_oe_url.reset(token)
+
+        async def native_run() -> AgentOutput:
+            return await agent.invoke(ctx, AgentInput(payload={"message": "native"}))
+
+        durable, native = await asyncio.gather(durable_run(), native_run())
+        assert durable.response["response"] == "reply:durable"
+        assert native.response["response"] == "reply:native"
+        assert native.response["message_count"] == 2
+        assert len(client.completions) == 1
+        assert client.commits
+        assert compiled.checkpointer is saver
+
+        events = [
+            event
+            async for event in agent.stream(
+                ctx, AgentInput(payload={"message": "next"})
+            )
+        ]
+        assert any(event.event == "result" for event in events)
+
+        token = current_oe_url.set("http://oe")
+        try:
+            with attempt_context_scope(
+                _attempt(attempt_id="attempt-2", execution_id="execution-2")
+            ):
+                durable_events = [
+                    event
+                    async for event in agent.stream(
+                        ctx, AgentInput(payload={"message": "stream"})
+                    )
+                ]
+        finally:
+            current_oe_url.reset(token)
+        assert any(event.event == "result" for event in durable_events)
+        assert len(client.completions) == 2
+
     @pytest.mark.anyio
     async def test_concurrent_native_and_durable_invocations_do_not_share_state(
         self,

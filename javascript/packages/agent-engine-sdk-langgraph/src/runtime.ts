@@ -327,16 +327,8 @@ export class LLMRegistrationDriftError extends Error {
 
 const ABANDONED_BEFORE_START =
   "The per-execution graph build was abandoned before it started: the " +
-  "invocation's deadline passed while it waited for the build lock.";
+  "invocation was cancelled while it waited for the build lock.";
 
-/**
- * The queued build's deadline passed.
- *
- * Deliberately not a `TimeoutError`: that name is the DOM and Undici convention
- * for a transport deadline, and the runner already classifies by that name. The
- * runner tells this apart from a build failure by the execution controller's
- * state, which is aborted whenever this is thrown.
- */
 function abandonedBeforeStart(): Error {
   return new Error(ABANDONED_BEFORE_START);
 }
@@ -346,10 +338,9 @@ function abandonedBeforeStart(): Error {
  *
  * Only a caller that is still queued short-circuits. Once the build is running
  * its promise has to stay pending, because that is what tells the runner the
- * author's work is still live and its drain ownership must be retained; the
- * runner reports that invocation's deadline itself. The queued callback still
- * runs, sees the aborted signal, and releases the lock without touching the
- * builder.
+ * author's work is still live and its drain ownership must be retained. The
+ * queued callback still runs, sees the aborted signal, and releases the lock
+ * without touching the builder.
  */
 function raceWithAbort<T>(
   work: Promise<T>,
@@ -894,11 +885,6 @@ export class App extends BaseApp {
     let buildStarted = false;
     const work = this.perExecutionBuildLock.runExclusive(() => {
       buildStarted = true;
-      // Re-check once the lock is held. A caller can wait a long time behind
-      // another build, and its own invocation deadline may already have passed;
-      // the AER aborts this signal at that deadline. Starting the builder then
-      // would run author I/O for a request that is already gone, and leave that
-      // work holding the lock with nobody waiting for it.
       if (signal?.aborted === true) {
         throw abandonedBeforeStart();
       }
@@ -942,10 +928,6 @@ export class App extends BaseApp {
         }
       });
     });
-    // Stop waiting as soon as this invocation's deadline passes, rather than
-    // holding the caller open for the whole of the build ahead of it. The
-    // queued callback still runs, sees the aborted signal, and releases the
-    // lock without touching the builder.
     return raceWithAbort(work, signal, () => !buildStarted);
   }
 
@@ -1099,8 +1081,7 @@ export class App extends BaseApp {
   /**
    * Resolve the store DB name once, before the checkpointer and query plugin
    * are constructed. Honors `CHECKPOINT_DB_NAME` as an exact override (no
-   * project scoping). No-op outside AER mode or without a MongoDB URI when
-   * the override is unset (the checkpointer returns null in those cases).
+   * project scoping).
    */
   private async resolveCheckpointDbName(): Promise<void> {
     if (
@@ -1322,6 +1303,10 @@ export class App extends BaseApp {
         return this._checkpointer;
       }
 
+      if (this.agentConfig.featureEnabled("durable_workflow", false)) {
+        this._checkpointer = new PlatformCheckpointer({ native: null });
+        return this._checkpointer;
+      }
       logger.warn("MongoDB URI not defined, required for checkpointer");
       return null;
     }

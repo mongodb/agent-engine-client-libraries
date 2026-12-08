@@ -1,6 +1,4 @@
 /**
- * Ordered, coalescing, budget-bounded delivery of a turn's stream chunks.
- *
  * TypeScript counterpart of Python's `agent_engine_runner_shared.server.chunk_delivery`.
  * When the engine negotiates durable acknowledgement (it stamps
  * `durable_ack_enabled` on the execute request because the workspace advertised
@@ -12,9 +10,6 @@
  *   order matches production order even across failed requests and takeovers;
  * - chunks produced while a request is in flight are **coalesced** into the
  *   next request (bounded batch), so a slow ack does not add a POST per token;
- * - a batch is **retried unchanged** until the engine acknowledges it or the
- *   turn's budget is exhausted — never resent after a 200, never dropped
- *   silently;
  * - the waiting queue is **bounded**, and producers block while it is full, so
  *   memory stays bounded at any token rate; a failed sender wakes blocked
  *   producers with the failure;
@@ -128,22 +123,11 @@ export interface DurableChunkSenderOptions {
   executionId: string;
   chunkUrl: string;
   /** Monotonic deadline (`performance.now()` based) bounding all retries. */
-  deadlineMs: number;
+  deadlineMs?: number;
   /** Full owner URL for the chunk route, resolved per POST. */
   ownerUrlGetter?: (() => string | null) | null;
   onOwnerFailure?: (() => void) | null;
-  /**
-   * Drain/Stop only: cancels the poster, its in-flight attempts, and the
-   * settlement waits promptly. A whole-turn timeout must not appear here, so
-   * already accepted output can still use the bounded error drain.
-   */
   cancellationSignal?: AbortSignal | null;
-  /**
-   * Any execution abort (including the whole-turn timeout): releases a
-   * producer blocked on the queue cap so the existing timeout owner can run.
-   * Surfaced as its own reason — never converted into a durable-ack failure.
-   */
-  productionSignal?: AbortSignal | null;
   maxBatchChunks?: number;
   maxBatchBytes?: number;
   maxQueuedChunks?: number;
@@ -182,7 +166,6 @@ export class DurableChunkSender {
   private readonly ownerUrlGetter: (() => string | null) | null;
   private readonly onOwnerFailure: (() => void) | null;
   private readonly cancellationSignal: AbortSignal | null;
-  private readonly productionSignal: AbortSignal | null;
   private readonly maxBatchChunks: number;
   private readonly maxBatchBytes: number;
   private readonly maxQueuedChunks: number;
@@ -204,11 +187,10 @@ export class DurableChunkSender {
   constructor(options: DurableChunkSenderOptions) {
     this.executionId = options.executionId;
     this.chunkUrl = options.chunkUrl;
-    this.deadlineMs = options.deadlineMs;
+    this.deadlineMs = options.deadlineMs ?? Number.POSITIVE_INFINITY;
     this.ownerUrlGetter = options.ownerUrlGetter ?? null;
     this.onOwnerFailure = options.onOwnerFailure ?? null;
     this.cancellationSignal = options.cancellationSignal ?? null;
-    this.productionSignal = options.productionSignal ?? null;
     this.maxBatchChunks =
       options.maxBatchChunks ?? DURABLE_ACK_MAX_BATCH_CHUNKS;
     this.maxBatchBytes = options.maxBatchBytes ?? DURABLE_ACK_MAX_BATCH_BYTES;
@@ -263,12 +245,9 @@ export class DurableChunkSender {
     while (true) {
       const version = this.gate.current;
       this.raiseIfUnusable();
-      // Production observes any execution abort (a Stop or the whole-turn
-      // timeout) so the handler's existing owner can run; the poster and
-      // settlement waits observe only a Stop.
-      this.raiseIfAborted(this.productionSignal);
+      this.raiseIfAborted(this.cancellationSignal);
       if (this.pending.length < this.maxQueuedChunks) break;
-      await this.gate.wait(version, undefined, this.productionSignal);
+      await this.gate.wait(version, undefined, this.cancellationSignal);
     }
     this.pending.push([chunk, serializedSize(chunk)]);
     this.enqueued += 1;
@@ -277,12 +256,6 @@ export class DurableChunkSender {
 
   /**
    * Wait until every chunk enqueued so far is acknowledged.
-   *
-   * `timeoutMs` bounds the wait below the sender's turn budget; the error
-   * paths use it so a failing turn's terminal is not held on the network.
-   * Throws {@link DurableAckError} when the sender failed or the budget ran
-   * out with chunks still unacknowledged — the turn must not be presented as
-   * complete.
    *
    * In journal mode settlement never waits for the poster to drain (and so
    * never throws): an engine outage that exhausts live delivery must not turn
@@ -303,7 +276,12 @@ export class DurableChunkSender {
       if (this.closed) throw this.raiseIncomplete();
       const remainingMs = deadline - performance.now();
       if (remainingMs <= 0) throw this.raiseIncomplete();
-      await this.gate.wait(version, remainingMs, this.cancellationSignal);
+      // Node fires a non-finite setTimeout after 1ms, which would spin here.
+      await this.gate.wait(
+        version,
+        Number.isFinite(remainingMs) ? remainingMs : undefined,
+        this.cancellationSignal,
+      );
     }
   }
 
@@ -352,11 +330,6 @@ export class DurableChunkSender {
     );
   }
 
-  /**
-   * Build the incomplete error, poisoning the sender when the turn's own
-   * budget (not a bounded drain timeout) is what expired: any later send must
-   * fail rather than queue into a turn that can no longer be presented.
-   */
   private raiseIncomplete(): DurableAckError {
     const error = this.incompleteError();
     if (performance.now() >= this.deadlineMs) this.fail(error);

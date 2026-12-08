@@ -86,7 +86,6 @@ function makeSender(
   return new DurableChunkSender({
     executionId: "exec-durable",
     chunkUrl: "http://oe/stream/chunk",
-    deadlineMs: performance.now() + 30_000,
     ...options,
   });
 }
@@ -534,7 +533,6 @@ describe("DurableChunkSender", () => {
     const sender = makeSender({
       maxQueuedChunks: 1,
       cancellationSignal: controller.signal,
-      productionSignal: controller.signal,
     });
     try {
       await sender.send(chunk(1));
@@ -553,44 +551,6 @@ describe("DurableChunkSender", () => {
     } finally {
       await sender.close();
     }
-  });
-
-  test("an execution timeout releases blocked production but not the drain", async () => {
-    // A whole-turn timeout aborts production (a producer blocked on the queue
-    // cap must not strand the handler past its deadline) but is not a Stop:
-    // accepted output may still use the bounded drain.
-    let releaseGate: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = resolve;
-    });
-    const recorder = scriptFetch([
-      async () => {
-        await gate;
-        return 200;
-      },
-    ]);
-    const drainController = new AbortController();
-    const productionController = new AbortController();
-    const sender = makeSender({
-      maxQueuedChunks: 1,
-      cancellationSignal: drainController.signal,
-      productionSignal: productionController.signal,
-    });
-    try {
-      await sender.send(chunk(1));
-      await waitUntil(() => recorder.bodies.length === 1); // batch 1 in flight
-      await sender.send(chunk(2));
-      const blocked = sender.send(chunk(3));
-      productionController.abort(new Error("Execution timed out"));
-      await expect(blocked).rejects.toThrow("Execution timed out");
-      // The drain signal is untouched: the accepted output still lands.
-      releaseGate?.();
-      await sender.settle();
-    } finally {
-      await sender.close();
-    }
-
-    expect(recorder.bodies.flatMap(contents)).toEqual(["c1", "c2"]);
   });
 
   test("a cancelled owner attempt does not fall back to the service URL", async () => {

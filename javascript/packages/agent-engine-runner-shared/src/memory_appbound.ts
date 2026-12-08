@@ -206,6 +206,18 @@ export class AppBoundCrudClient implements MemoryCrudClient {
     return adapterFromContext().getSemantic(args);
   }
 
+  async withdrawSemantic(
+    args: Parameters<MemoryCrudClient["withdrawSemantic"]>[0],
+  ): ReturnType<MemoryCrudClient["withdrawSemantic"]> {
+    return adapterFromContext().withdrawSemantic(args);
+  }
+
+  async withdrawProcedural(
+    args: Parameters<MemoryCrudClient["withdrawProcedural"]>[0],
+  ): ReturnType<MemoryCrudClient["withdrawProcedural"]> {
+    return adapterFromContext().withdrawProcedural(args);
+  }
+
   async getSemanticHistory(
     args: Parameters<MemoryCrudClient["getSemanticHistory"]>[0],
   ): ReturnType<MemoryCrudClient["getSemanticHistory"]> {

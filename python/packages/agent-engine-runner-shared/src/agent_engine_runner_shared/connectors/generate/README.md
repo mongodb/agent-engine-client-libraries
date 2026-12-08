@@ -157,7 +157,26 @@ unions, and required-property relationships together instead of rebuilding them 
 synthetic arguments.
 
 Local recursive schemas become self-contained JSON Schema `$defs`. External references
-are not fetched. Multipart file parts and unrecognized media types are unsupported.
+are not fetched.
+
+Three OpenAPI spellings are compiled as their authors meant rather than literally, because
+JSON Schema would otherwise reject valid requests (the Atlas Admin API has all three):
+
+- A base schema that lists its own subtypes under `oneOf` or `anyOf`, while each subtype
+  includes the base through `allOf`, loses that list and its `discriminator`. JSON Schema
+  has no discriminator: the cycle never ends, and subtypes that differ only by the
+  discriminator all match. The base's own properties are still validated; subtype-only
+  properties are not, and the provider validates them.
+- `oneOf` becomes `anyOf`. OpenAPI branches are rarely exclusive (`M10` is an AWS, Azure
+  and GCP instance size), and `oneOf` rejects a value more than one branch accepts. A value
+  no branch accepts is still rejected.
+- A `type` that no `oneOf`/`anyOf` branch can satisfy, such as `type: object` over string
+  enums, is dropped.
+
+These rewrites apply to every object in a schema, so a request property literally named
+`oneOf` is renamed `anyOf` in the compiled schema.
+
+Multipart file parts and unrecognized media types are unsupported.
 Required nullable form and multipart values are also unsupported because their
 encoders would omit them. Required nullable text bodies have no distinct null spelling
 and are unsupported. Response schemas are not compiled; the existing executor returns

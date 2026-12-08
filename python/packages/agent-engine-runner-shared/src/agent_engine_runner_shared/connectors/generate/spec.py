@@ -216,6 +216,111 @@ def _resolve_pointer(ref: Any, root: dict[str, Any]) -> dict[str, Any]:
     return target
 
 
+_UNION_KEYS = ("oneOf", "anyOf")
+
+
+def _follow(node: Any, root: dict[str, Any]) -> dict[str, Any]:
+    """The schema a union branch names, for reading its keywords only.
+
+    Follows a local ``$ref`` chain; a recursive chain stops where it repeats.
+    """
+    seen: set[str] = set()
+    while isinstance(node, dict) and isinstance(node.get("$ref"), str):
+        if node["$ref"] in seen:
+            break
+        seen.add(node["$ref"])
+        node = _resolve_pointer(node["$ref"], root)
+    return node if isinstance(node, dict) else {}
+
+
+def _schema_target(ref: str, root: dict[str, Any]) -> dict[str, Any]:
+    """Resolve a schema reference, dropping a base schema's list of its subtypes.
+
+    OpenAPI inheritance often lists a base's subtypes under ``oneOf`` or
+    ``anyOf`` (with a ``discriminator``) while each subtype includes the base
+    through ``allOf``. JSON Schema reads that as a cycle: validating the base
+    validates every subtype, which validates the base again, without end. Nor
+    can the list be kept without the cycle: JSON Schema has no discriminator,
+    and subtypes that differ only by it (Atlas's AWS, Azure and GCP region
+    configs) all match, so ``oneOf`` rejects every value, and ``anyOf`` accepts
+    every value at many times the schema size. Without the list, the base's
+    own properties are still validated; subtype-only properties pass through
+    unchecked for the provider to validate.
+    """
+    target = _resolve_pointer(ref, root)
+
+    def extends_target(branch: Any) -> bool:
+        members = _follow(branch, root).get("allOf")
+        return isinstance(members, list) and any(
+            isinstance(member, dict) and member.get("$ref") == ref for member in members
+        )
+
+    subtype_lists = {
+        key
+        for key in _UNION_KEYS
+        if isinstance(target.get(key), list) and any(map(extends_target, target[key]))
+    }
+    if not subtype_lists:
+        return target
+    # The discriminator only describes how to choose among the dropped list.
+    return {k: v for k, v in target.items() if k not in subtype_lists and k != "discriminator"}
+
+
+def _types_overlap(declared: Any, branch: Any) -> bool:
+    """Whether a value can satisfy both ``type`` keywords; an absent type counts as yes."""
+    declared_types = [declared] if isinstance(declared, str) else declared
+    branch_types = [branch] if isinstance(branch, str) else branch
+    if not isinstance(declared_types, list) or not isinstance(branch_types, list):
+        return True
+    return any(
+        a == b or {a, b} == {"integer", "number"} for a in declared_types for b in branch_types
+    )
+
+
+def _reconcile_union(node: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]:
+    """Compile a ``oneOf``/``anyOf`` as the union its OpenAPI author meant.
+
+    Published specs commonly spell unions in two ways that make JSON Schema
+    reject valid values (Atlas's cluster schemas have both):
+
+    - ``oneOf`` becomes ``anyOf``. ``oneOf`` also rejects a value that more
+      than one branch accepts, and OpenAPI branches are rarely exclusive:
+      ``US_WEST_2`` is an AWS, Azure and GCP region, and ``M10`` an AWS, Azure
+      and GCP instance size. A value no branch accepts is still rejected.
+    - A ``type`` no branch can satisfy (``type: object`` over string enums) is
+      dropped, so the branches decide.
+
+    A schema with both keywords must satisfy both lists, so its ``oneOf``
+    becomes one more ``allOf`` entry holding the ``anyOf``.
+
+    Like ``nullable`` translation, this applies to every object in a schema,
+    so a property literally named ``oneOf`` is renamed ``anyOf`` too. In the
+    100-API corpus only Linode's request schemas have one, a read-only field
+    that clients do not send. It applies inside ``not`` as well, where
+    accepting more values makes the ``not`` reject more; a negated union is
+    left unsupported.
+    """
+    if "oneOf" in node:
+        if "anyOf" not in node:
+            node = {("anyOf" if k == "oneOf" else k): v for k, v in node.items()}
+        elif isinstance(node.get("allOf", []), list):
+            others = {k: v for k, v in node.items() if k != "oneOf"}
+            node = {**others, "allOf": [*node.get("allOf", []), {"anyOf": node["oneOf"]}]}
+    for key in _UNION_KEYS:
+        branches = node.get(key)
+        if (
+            isinstance(branches, list)
+            and branches
+            and "type" in node
+            and not any(
+                _types_overlap(node["type"], _follow(branch, root).get("type"))
+                for branch in branches
+            )
+        ):
+            node = {k: v for k, v in node.items() if k != "type"}
+    return node
+
+
 def _inline(node: Any, root: dict[str, Any], depth: int = 0) -> Any:
     """Inline local references, translating OpenAPI-only schema keywords."""
     if depth > 32:
@@ -225,9 +330,10 @@ def _inline(node: Any, root: dict[str, Any], depth: int = 0) -> Any:
             node = _translate_nullable(node)
         if "$ref" in node:
             ref = node["$ref"]
-            target = _resolve_pointer(ref, root)
+            target = _schema_target(ref, root)
             siblings = {k: v for k, v in node.items() if k != "$ref"}
             return _inline({**target, **siblings}, root, depth + 1)
+        node = _reconcile_union(node, root)
         return {k: _inline(v, root, depth) for k, v in node.items()}
     if isinstance(node, list):
         return [_inline(v, root, depth) for v in node]
@@ -250,7 +356,7 @@ class _SchemaResolver:
                 node = _translate_nullable(node)
             if "$ref" in node:
                 ref = node["$ref"]
-                target = _resolve_pointer(ref, self.root)
+                target = _schema_target(ref, self.root)
                 assert isinstance(ref, str)
                 name = self._names.setdefault(
                     ref, f"ref_{hashlib.sha256(ref.encode()).hexdigest()[:12]}"
@@ -258,10 +364,12 @@ class _SchemaResolver:
                 if name not in self.defs:
                     self.defs[name] = {}
                     self.defs[name] = self.resolve(target)
-                siblings = {
-                    key: self.resolve(value) for key, value in node.items() if key != "$ref"
-                }
+                siblings = _reconcile_union(
+                    {key: value for key, value in node.items() if key != "$ref"}, self.root
+                )
+                siblings = {key: self.resolve(value) for key, value in siblings.items()}
                 return {"$ref": f"#/$defs/{name}", **siblings}
+            node = _reconcile_union(node, self.root)
             return {key: self.resolve(value) for key, value in node.items()}
         if isinstance(node, list):
             return [self.resolve(value) for value in node]

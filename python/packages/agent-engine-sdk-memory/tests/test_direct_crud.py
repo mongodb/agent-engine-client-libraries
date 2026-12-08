@@ -362,3 +362,63 @@ def test_facade_procedural_history_reaches_scoped_transport(base_path):
         "limit": "2",
         "cursor": "opaque+cursor=",
     }
+
+
+@pytest.mark.parametrize("kind", ["semantic", "procedural"])
+@pytest.mark.parametrize(
+    "base_path", ["/api/v1/memory", "/api/v1/projects/project/memory"]
+)
+@pytest.mark.parametrize("status", [200, 403, 404, 409, 422])
+def test_withdrawal_facade_transport_preserves_identity_and_errors(
+    kind, base_path, status
+):
+    from agent_engine_sdk_memory import Memory
+    from agent_engine_sdk_memory.errors import MemoryAPIError
+    from agent_engine_sdk_memory.protocol import MemoryRequestContext
+
+    result = {
+        "_id": "retired",
+        "memory_lineage_id": "lineage",
+        "version": 3,
+        "is_latest": False,
+        "lineage_status": "withdrawn",
+        "withdrawn_at": "2026-01-01T00:00:00Z",
+        "previous_version_id": "prior",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(status, json=result)
+
+    transport = _HttpTransport(
+        base_url=BASE_URL, transport=httpx.MockTransport(handler)
+    )
+    memory = Memory(
+        runtime=object(), client=_EmptyTenancyCrudClient(transport, base_path)
+    ).bind(MemoryRequestContext(user_id="bound-user"))
+    method = getattr(memory, "withdraw_" + kind)
+    try:
+        if status == 200:
+            assert method("latest?foreign", if_visibility="shared") == result
+        else:
+            with pytest.raises(MemoryAPIError) as exc:
+                method("latest?foreign", if_visibility="shared")
+            assert exc.value.status == status
+        request = requests[0]
+        assert request.method == "POST"
+        assert json.loads(request.content)["user_id"] == "bound-user"
+        assert json.loads(request.content)["visibility"] == "shared"
+        assert (
+            request.url.raw_path.split(b"?")[0]
+            == f"{base_path}/{kind}/latest%3Fforeign/withdraw".encode()
+        )
+        assert dict(request.url.params) == {
+            "org_id": "",
+            "project_id": "",
+            "if_user_id": "bound-user",
+            "user_id": "bound-user",
+            "if_visibility": "shared",
+        }
+    finally:
+        transport.close()

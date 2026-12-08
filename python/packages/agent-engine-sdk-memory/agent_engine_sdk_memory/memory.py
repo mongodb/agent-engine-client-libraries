@@ -13,6 +13,7 @@ import os
 import uuid
 import warnings
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from datetime import datetime
 from types import TracebackType
 from typing import Any, cast, overload
 
@@ -27,8 +28,10 @@ from agent_engine_sdk_memory._tag_syntax import (
     validate_memory_type,
     validate_tag_syntax,
 )
+from agent_engine_sdk_memory._wire import utc_iso
 from agent_engine_sdk_memory.errors import (
     MemoryBadRequestError,
+    MemoryIdentityError,
     MemoryNotSupportedError,
     MemorySearchWarning,
     MemoryServerError,
@@ -53,8 +56,10 @@ from agent_engine_sdk_memory.protocol import (
     MemoryCrudClient,
     MemoryRequestContext,
     MemoryRuntime,
+    RunMetadataRuntime,
 )
 from agent_engine_sdk_memory.validation import (
+    normalize_run_metadata,
     require_positive_max_tokens,
     require_session_for_stm,
     require_valid_format_style,
@@ -457,6 +462,7 @@ class Memory:
         required: tuple[str, ...] = (),
         visibility: str | None = None,
         suppress_inherited_session_id: bool = False,
+        require_runtime_user_match: bool = False,
     ) -> dict[str, str | None]:
         # This method maps an operation's intent onto the two resolve_identity
         # guards (see that docstring for why each exists).
@@ -470,18 +476,30 @@ class Memory:
         # session never filters memory that was stored without one. Callers set
         # it at search_episodes, list_episodes, and the episodic leg of search().
         # Writes and build_context leave it off and keep session inheritance.
-        return resolve_identity(
+        runtime_ctx = self._runtime_ctx()
+        resolved = resolve_identity(
             call_args={
                 "user_id": user_id,
                 "agent_id": agent_id,
                 "session_id": session_id,
             },
             bind_ctx=self._bound_ctx,
-            runtime_ctx=self._runtime_ctx(),
+            runtime_ctx=runtime_ctx,
             required=required,
             suppress_runtime_user_id=visibility is not None and visibility != "private",
             suppress_inherited_session_id=suppress_inherited_session_id,
         )
+        ambient_user = runtime_ctx.user_id if runtime_ctx is not None else None
+        if (
+            require_runtime_user_match
+            and ambient_user is not None
+            and ambient_user.strip()
+            and resolved["user_id"] != ambient_user
+        ):
+            raise MemoryIdentityError(
+                "user_id does not match the ambient app-bound identity"
+            )
+        return resolved
 
     # =========================================================================
     # Conversation turns
@@ -500,10 +518,17 @@ class Memory:
         model_name: str | None = None,
         metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        occurred_at: datetime | None = None,
     ) -> WriteTurnResult:
         """Record a single conversation turn (write-accepted semantics).
 
         Args:
+            occurred_at: When the turn happened in the conversation, for turns
+                recorded after the fact such as an imported history. Extraction
+                reads it as the message date, so "last Friday" resolves against
+                it. Defaults to the time of the write. A naive datetime is
+                taken as UTC. A memory server released before this option
+                ignores it and stores the turn under the time of the write.
             metadata: Arbitrary key-value metadata persisted on the turn and
                 returned on retrieval in its own ``chunk.metadata["metadata"]``
                 slot, kept apart from the platform's turn fields, so any key is
@@ -537,7 +562,42 @@ class Memory:
             model_name=model_name,
             metadata=metadata,
             idempotency_key=idempotency_key,
+            occurred_at=utc_iso(occurred_at),
         )
+
+    def set_run_metadata(self, metadata: Mapping[str, Any]) -> None:
+        """Stamp ``metadata`` on every turn the platform records for this run.
+
+        Call it once, before the agent's first model or tool call. The user,
+        assistant and tool turns recorded for the run then carry it, and a run
+        that pauses for input keeps it when it continues. A later call
+        replaces the earlier value; an empty mapping clears it. Turns written
+        with ``record_turn`` are not affected: pass ``metadata`` there.
+
+        Args:
+            metadata: Mapping of key to one string, number, boolean or date,
+                or to one mapping of keys to such values. A ``datetime`` is
+                stored as an RFC 3339 UTC string (a naive one is taken as
+                UTC) and a ``date`` as an ISO 8601 date. A key the project
+                declares with one dot is passed in nested form: for
+                ``customer.tier``, pass ``{"customer": {"tier": "gold"}}``.
+
+        Raises:
+            ValueError: If a key at either level is empty, starts with ``$``
+                or contains ``.``, or a value is a list, ``None``, an empty
+                mapping, a mapping inside a mapping or an integer beyond
+                ±(2**53 - 1).
+            MemoryNotSupportedError: Outside an agent run on the platform.
+                Clients that write turns themselves pass ``metadata`` to
+                ``record_turn``.
+        """
+        normalized = normalize_run_metadata(metadata)
+        if not isinstance(self._runtime, RunMetadataRuntime):
+            raise MemoryNotSupportedError(
+                "set_run_metadata is available only inside an agent run on the "
+                "platform; pass metadata= to record_turn instead"
+            )
+        self._runtime.set_run_metadata(normalized)
 
     # =========================================================================
     # Semantic memory
@@ -637,6 +697,48 @@ class Memory:
             visibility=visibility,
         )
 
+    def withdraw_semantic(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire a semantic lineage using this handle's resolved write identity.
+
+        The retained version response includes lineage, version and retirement
+        metadata. Missing references and failed preconditions raise an HTTP error.
+        """
+        resolved = self._resolve(
+            user_id=user_id, required=("user_id",), require_runtime_user_match=True
+        )
+        return self._require_client().withdraw_semantic(
+            memory_id=memory_id,
+            if_user_id=resolved["user_id"],
+            if_visibility=if_visibility,
+        )
+
+    def withdraw_procedural(
+        self,
+        memory_id: str,
+        *,
+        user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        """Retire a procedural lineage using this handle's resolved write identity.
+
+        The retained version response includes lineage, version and retirement
+        metadata. Missing references and failed preconditions raise an HTTP error.
+        """
+        resolved = self._resolve(
+            user_id=user_id, required=("user_id",), require_runtime_user_match=True
+        )
+        return self._require_client().withdraw_procedural(
+            memory_id=memory_id,
+            if_user_id=resolved["user_id"],
+            if_visibility=if_visibility,
+        )
+
     def get_semantic_history(
         self,
         memory_id: str,
@@ -646,7 +748,7 @@ class Memory:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> dict[str, Any] | None:
-        """Read a bounded predecessor page using this handle's resolved identity.
+        """Read predecessors of a current or withdrawn reference in the resolved scope.
 
         Continue with next_cursor and the same reference and filters. A missing
         or inaccessible reference returns None.
@@ -669,7 +771,7 @@ class Memory:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> dict[str, Any] | None:
-        """Read a bounded predecessor page using this handle's resolved identity.
+        """Read predecessors of a current or withdrawn reference in the resolved scope.
 
         Continue with next_cursor and the same reference and filters. A missing
         or inaccessible reference returns None.

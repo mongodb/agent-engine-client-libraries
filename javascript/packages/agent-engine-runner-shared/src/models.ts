@@ -267,7 +267,7 @@ export const ExecuteRequestSchema = z.object({
   /**
    * True when the OE acknowledges a stream-chunk POST only after the chunk is
    * durably persisted: the runner may batch chunks per POST and must retry
-   * unacknowledged chunks in order within the turn budget. False keeps one
+   * unacknowledged chunks in order until the turn ends. False keeps one
    * chunk per POST and today's retry semantics.
    */
   durable_ack_enabled: z.boolean().default(false),

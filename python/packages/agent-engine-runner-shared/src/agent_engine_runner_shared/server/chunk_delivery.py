@@ -116,7 +116,7 @@ class DurableChunkSender:
         execution_id: str,
         chunk_url: str,
         client_getter: Callable[[], Awaitable[httpx.AsyncClient]],
-        deadline: float,
+        deadline: Optional[float] = None,
         owner_url_getter: Optional[Callable[[], Optional[str]]] = None,
         on_owner_failure: Optional[Callable[[], None]] = None,
         max_batch_chunks: int = DURABLE_ACK_MAX_BATCH_CHUNKS,
@@ -223,12 +223,13 @@ class DurableChunkSender:
             return
         deadline = self._deadline
         if timeout is not None:
-            deadline = min(deadline, time.monotonic() + timeout)
+            bound = time.monotonic() + timeout
+            deadline = bound if deadline is None else min(deadline, bound)
         async with self._condition:
             while self._acked < self._enqueued:
                 self._raise_if_failed()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
                     raise self._incomplete_error_and_poison()
                 try:
                     await asyncio.wait_for(self._condition.wait(), timeout=remaining)
@@ -277,7 +278,7 @@ class DurableChunkSender:
         must fail rather than queue into a turn that can no longer be
         presented. Called with the condition held."""
         error = self._incomplete_error()
-        if time.monotonic() >= self._deadline:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
             self._set_failure(error)
         return error
 

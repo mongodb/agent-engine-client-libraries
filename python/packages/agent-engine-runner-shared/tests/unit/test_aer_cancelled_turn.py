@@ -152,6 +152,36 @@ async def test_execution_cancelled_drain_commits_the_turn() -> None:
     agent.commit_cancelled_turn.assert_awaited_once()
 
 
+async def test_turn_cancels_every_awaited_call_then_commits_the_checkpoint_once() -> None:
+    """The turn's concurrently awaited calls are all cancelled before the
+    checkpoint is committed, and the commit runs exactly once, last."""
+    events: list[str] = []
+
+    async def awaited_call(name: str) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            events.append(f"{name} cancelled")
+            raise
+
+    class _AgentWithAwaitedCalls:
+        async def commit_cancelled_turn(self, ctx: object, agent_input: object) -> bool:
+            events.append("commit")
+            return True
+
+        def execute(self, ctx, agent_input):  # noqa: ANN001, ANN202 - fake SDK surface
+            async def _stream():
+                await asyncio.gather(awaited_call("first"), awaited_call("second"))
+                yield  # pragma: no cover - unreachable by construction
+
+            return _stream()
+
+    await _run_execute_and_drain(_AgentWithAwaitedCalls(), "execution_cancelled")
+
+    assert sorted(events[:2]) == ["first cancelled", "second cancelled"]
+    assert events[2:] == ["commit"]
+
+
 async def test_the_cancelled_callback_carries_the_checkpoint_coordinate() -> None:
     """The staged CANCELLED callback carries the rescued checkpoint's
     coordinate — OE's terminal guard persists it for the branch-source

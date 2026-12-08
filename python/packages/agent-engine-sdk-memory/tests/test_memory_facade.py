@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import Mock
 
@@ -64,6 +65,7 @@ class FakeRuntime:
         model_name: str | None = None,
         metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        occurred_at: str | None = None,
     ) -> WriteTurnResult:
         self._record("record_turn", locals())
         return WriteTurnResult(id="1", session_id="s", turn_seq=0)
@@ -194,6 +196,26 @@ class FakeClient:
     ) -> Any | None:
         self._record("get_semantic", locals())
         return {"id": "s"}
+
+    def withdraw_semantic(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        self._record("withdraw_semantic", locals())
+        return {"_id": memory_id, "lineage_status": "withdrawn"}
+
+    def withdraw_procedural(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        self._record("withdraw_procedural", locals())
+        return {"_id": memory_id, "lineage_status": "withdrawn"}
 
     def get_semantic_history(
         self,
@@ -456,6 +478,34 @@ def test_record_turn_metadata_defaults_none() -> None:
     m.record_turn(role="user", content="hi")
 
     assert runtime.calls["record_turn"]["metadata"] is None
+
+
+def test_record_turn_sends_occurred_at_as_utc() -> None:
+    runtime = FakeRuntime()
+    m = Memory(runtime=runtime)
+    plus_one = timezone(timedelta(hours=1))
+    m.record_turn(
+        role="user",
+        content="hi",
+        occurred_at=datetime(2024, 3, 1, 10, 30, tzinfo=plus_one),
+    )
+
+    assert runtime.calls["record_turn"]["occurred_at"] == "2024-03-01T09:30:00Z"
+
+
+def test_record_turn_takes_a_naive_occurred_at_as_utc() -> None:
+    runtime = FakeRuntime()
+    m = Memory(runtime=runtime)
+    m.record_turn(role="user", content="hi", occurred_at=datetime(2024, 3, 1, 9, 30))
+
+    assert runtime.calls["record_turn"]["occurred_at"] == "2024-03-01T09:30:00Z"
+
+
+def test_record_turn_occurred_at_defaults_none() -> None:
+    runtime = FakeRuntime()
+    Memory(runtime=runtime).record_turn(role="user", content="hi")
+
+    assert runtime.calls["record_turn"]["occurred_at"] is None
 
 
 def test_record_turn_allows_no_session_id() -> None:
@@ -1239,3 +1289,147 @@ def test_request_context_returning_none_is_treated_as_no_context() -> None:
     m = Memory(runtime=runtime, client=FakeClient())
     with pytest.raises(MemoryIdentityError, match="user_id"):
         m.save_semantic(text="t", label="lbl")
+
+
+# ---------------------------------------------------------------------------
+# set_run_metadata
+# ---------------------------------------------------------------------------
+
+
+class RunMetadataFakeRuntime(FakeRuntime):
+    """A runtime that records the turns of an agent run itself."""
+
+    def set_run_metadata(self, metadata: dict[str, Any]) -> None:
+        self._record("set_run_metadata", locals())
+
+
+def test_set_run_metadata_hands_scalars_and_dates_to_the_runtime_as_stored_values() -> (
+    None
+):
+    from datetime import date
+
+    runtime = RunMetadataFakeRuntime()
+
+    Memory(runtime=runtime).set_run_metadata(
+        {
+            "tenant": "acme",
+            "tier": 2,
+            "score": 0.5,
+            "trial": False,
+            "due": date(2026, 12, 6),
+            "opened_at": datetime(
+                2026, 12, 6, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))
+            ),
+            "closed_at": datetime(2026, 12, 6, 10, 0),
+        }
+    )
+
+    assert runtime.calls["set_run_metadata"]["metadata"] == {
+        "tenant": "acme",
+        "tier": 2,
+        "score": 0.5,
+        "trial": False,
+        "due": "2026-12-06",
+        "opened_at": "2026-12-06T10:00:00Z",
+        "closed_at": "2026-12-06T10:00:00Z",
+    }
+
+
+def test_set_run_metadata_hands_a_nested_value_to_the_runtime_in_the_same_shape() -> (
+    None
+):
+    from datetime import date
+
+    runtime = RunMetadataFakeRuntime()
+
+    Memory(runtime=runtime).set_run_metadata(
+        {
+            "product": "apple",
+            "customer": {
+                "tier": "gold",
+                "seats": 3,
+                "since": date(2026, 12, 6),
+                "renewed_at": datetime(
+                    2026, 12, 6, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))
+                ),
+            },
+        }
+    )
+
+    assert runtime.calls["set_run_metadata"]["metadata"] == {
+        "product": "apple",
+        "customer": {
+            "tier": "gold",
+            "seats": 3,
+            "since": "2026-12-06",
+            "renewed_at": "2026-12-06T10:00:00Z",
+        },
+    }
+
+
+def test_set_run_metadata_points_a_dotted_key_at_the_nested_form() -> None:
+    runtime = RunMetadataFakeRuntime()
+
+    with pytest.raises(ValueError, match=r"\{'customer': \{'tier': \.\.\.\}\}"):
+        Memory(runtime=runtime).set_run_metadata({"customer.tier": "gold"})
+
+    assert "set_run_metadata" not in runtime.calls
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"tags": ["a", "b"]},
+        {"owner": {"team": {"name": "claims"}}},
+        {"owner": {"team.name": "claims"}},
+        {"owner": {"$team": "claims"}},
+        {"owner": {}},
+        {"owner": {"teams": ["claims"]}},
+        {"owner": {"account": 2**53}},
+        {"tenant": None},
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"account": 2**53},
+        {"account": -(2**53)},
+        {"": "acme"},
+        {1: "acme"},
+        {"$tenant": "acme"},
+        {"tenant.id": "acme"},
+        ["tenant", "acme"],
+    ],
+    ids=[
+        "list-value",
+        "two-levels-of-nesting",
+        "inner-dotted-key",
+        "inner-dollar-key",
+        "empty-inner-mapping",
+        "inner-list",
+        "inner-integer-above-exact-range",
+        "none-value",
+        "nan",
+        "infinity",
+        "integer-above-exact-range",
+        "integer-below-exact-range",
+        "empty-key",
+        "non-string-key",
+        "dollar-key",
+        "dotted-key",
+        "not-a-mapping",
+    ],
+)
+def test_set_run_metadata_rejects_values_the_turn_field_cannot_hold(
+    metadata: Any,
+) -> None:
+    runtime = RunMetadataFakeRuntime()
+
+    with pytest.raises(ValueError, match="run metadata"):
+        Memory(runtime=runtime).set_run_metadata(metadata)
+
+    assert "set_run_metadata" not in runtime.calls
+
+
+def test_set_run_metadata_is_refused_by_a_runtime_that_does_not_record_turns() -> None:
+    from agent_engine_sdk_memory.errors import MemoryNotSupportedError
+
+    with pytest.raises(MemoryNotSupportedError, match="record_turn"):
+        Memory(runtime=FakeRuntime()).set_run_metadata({"tenant": "acme"})

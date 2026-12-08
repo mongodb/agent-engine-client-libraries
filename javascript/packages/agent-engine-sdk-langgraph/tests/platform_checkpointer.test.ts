@@ -1,7 +1,11 @@
 import { create } from "@bufbuild/protobuf";
-import { HumanMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import {
   MemorySaver,
+  MessagesAnnotation,
+  START,
+  END,
+  StateGraph,
   emptyCheckpoint,
   type BaseCheckpointSaver,
   type CheckpointMetadata,
@@ -27,6 +31,7 @@ import {
   OE_STEP_ORDINAL_METADATA_KEY,
   scratchThreadId,
 } from "../src/platform_checkpointer.js";
+import { LangGraphBaseAgent } from "../src/agent.js";
 import { channelValuesToStateSnapshot } from "../src/workflow_state.js";
 
 const identity = create(WorkflowIdentitySchema, {
@@ -80,6 +85,68 @@ function clients() {
 }
 
 describe("PlatformCheckpointer", () => {
+  it("runs native and durable invocations without sharing state when no URI is configured", async () => {
+    const fake = clients();
+    const saver = new PlatformCheckpointer({
+      native: null,
+      clientFactory: fake.factory,
+    });
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode("respond", async (state) => {
+        const human = state.messages.at(-1);
+        return { messages: [new AIMessage(`reply:${String(human?.content)}`)] };
+      })
+      .addEdge(START, "respond")
+      .addEdge("respond", END)
+      .compile({ checkpointer: saver as never });
+    const agent = new LangGraphBaseAgent(graph as never);
+    const ctx = { sessionId: "session", workspaceId: "workspace" };
+    const [native, durable] = await Promise.all([
+      agent.invoke(ctx, { payload: { message: "native" } }),
+      runWithExecutionContext(
+        { executionId: "execution", wrapper: null, oeUrl: "http://oe" },
+        () =>
+          runWithAttemptContext(attempt(), () =>
+            agent.invoke(ctx, { payload: { message: "durable" } }),
+          ),
+      ),
+    ]);
+    expect(native.response).toMatchObject({
+      response: "reply:native",
+      message_count: 2,
+    });
+    expect(durable.response).toMatchObject({ response: "reply:durable" });
+    expect(fake.completeExecution).toHaveBeenCalledOnce();
+    expect(graph.checkpointer).toBe(saver);
+
+    const events = [];
+    for await (const event of agent.stream(ctx, {
+      payload: { message: "next" },
+    })) {
+      events.push(event);
+    }
+    expect(events.some((event) => event.event === "result")).toBe(true);
+
+    const durableEvents = await runWithExecutionContext(
+      { executionId: "execution", wrapper: null, oeUrl: "http://oe" },
+      () =>
+        runWithAttemptContext(
+          attempt({ id: "attempt-2", fence: 8n }),
+          async () => {
+            const captured = [];
+            for await (const event of agent.stream(ctx, {
+              payload: { message: "stream" },
+            })) {
+              captured.push(event);
+            }
+            return captured;
+          },
+        ),
+    );
+    expect(durableEvents.some((event) => event.event === "result")).toBe(true);
+    expect(fake.completeExecution).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps acknowledged history isolated for concurrent attempts on a shared saver", async () => {
     let release!: () => void;
     const bothActive = new Promise<void>((resolve) => {

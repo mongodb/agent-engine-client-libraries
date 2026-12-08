@@ -24,9 +24,6 @@
  *     populated `exec.Result`.
  *   - An exception originating before the DONE chunk path (agent stream raising)
  *     still routes through the outer catch and reports status `"ERROR"`.
- *   - Timeout + ERROR chunk send failure: still reports `"ERROR"` with the
- *     timeout message and propagates 504 — the chunk-delivery error does not
- *     mask the timeout root cause.
  *
  * TS-vs-Python adaptations:
  *   - Python patches `client.post`; TS stubs the global `fetch` per attempt.
@@ -53,7 +50,7 @@ import {
   type InterruptResult,
   type StreamingResult,
 } from "../../src/index.js";
-import { DONE, ERROR, TEXT } from "../../src/server/chunk_types.js";
+import { DONE, TEXT } from "../../src/server/chunk_types.js";
 import { CallbackDelivery } from "../../src/server/callback_delivery.js";
 import { runWithExecutionContext } from "../../src/context.js";
 import { getLogger } from "../../src/logger.js";
@@ -972,74 +969,6 @@ describe("AER doHandleExecute terminal-chunk delivery wrap", () => {
     expect(fields).toMatchObject({
       error: "agent blew up before result",
     });
-  });
-
-  test("timeout + ERROR chunk delivery failure still reports ERROR and propagates 504", async () => {
-    const server = makeAerServer();
-    // Hanging agent that only unwinds when the timeout aborts it.
-    server.executeViaAgentStream = vi.fn((_agent, ctx: RequestContext) => {
-      return new Promise<never>((_resolve, reject) => {
-        ctx.signal?.addEventListener(
-          "abort",
-          () => {
-            const err = new Error("aborted") as Error & { name: string };
-            err.name = "AbortError";
-            reject(err);
-          },
-          { once: true },
-        );
-      });
-    }) as unknown as typeof server.executeViaAgentStream;
-    // Terminal ERROR send re-raises after exhausting retries.
-    server.sendStreamChunk = vi.fn(async (..._args: unknown[]) => {
-      if (_args[2] === ERROR) throw new Error("oe unreachable");
-    });
-    const errorSpy = vi.spyOn(loggerProto, "error");
-
-    const timeoutMs =
-      (Number(process.env["RUNNER_EXECUTION_TIMEOUT"]) || 3600) * 1000;
-
-    vi.useFakeTimers();
-    let outcome: { ok: true } | { ok: false; error: unknown };
-    try {
-      const p = server.doHandleExecute(executeRequest("exec-b4"));
-      const settled = p.then(
-        () => ({ ok: true as const }),
-        (e: unknown) => ({ ok: false as const, error: e }),
-      );
-      await vi.advanceTimersByTimeAsync(timeoutMs + 1000);
-      outcome = await settled;
-    } finally {
-      vi.useRealTimers();
-    }
-
-    // Propagates 504 with the timeout root cause, not 500 masked by the
-    // chunk-delivery error.
-    expect(outcome.ok).toBe(false);
-    if (!outcome.ok) {
-      const err = outcome.error as Error & { statusCode?: number };
-      expect(err.statusCode).toBe(504);
-      expect(err.message).toContain("Execution timed out");
-    }
-
-    // Exactly one ERROR callback carrying the timeout message.
-    expect(server.reportCallback).toHaveBeenCalledTimes(1);
-    const [, , status, fields] = server.reportCallback.mock.calls[0];
-    expect(status).toBe("ERROR");
-    expect((fields as { error: string }).error).toContain(
-      "Execution timed out",
-    );
-    expect(fields).toMatchObject({ metadata: { error_code: "run_timeout" } });
-    expect(
-      server.sendStreamChunk.mock.calls.filter((call) => call[2] === ERROR),
-    ).toHaveLength(1);
-    expect(
-      server.sendStreamChunk.mock.calls.find((call) => call[2] === ERROR)?.[5],
-    ).toEqual({
-      error_code: "run_timeout",
-    });
-    // The chunk-delivery failure was logged at ERROR for ops visibility.
-    expect(errorSpy).toHaveBeenCalled();
   });
 });
 

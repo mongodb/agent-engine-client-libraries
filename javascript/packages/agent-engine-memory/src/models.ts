@@ -198,6 +198,8 @@ export const ContextResponseSchema = z.object({
 export type ContextResponse = z.infer<typeof ContextResponseSchema>;
 
 export type {
+  ReplacementDecision,
   SemanticHistoryPage,
+  MemoryWithdrawalResult,
   ProceduralHistoryPage,
 } from "@mongodb-js/agent-engine-sdk";

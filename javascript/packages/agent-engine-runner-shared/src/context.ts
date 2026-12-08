@@ -61,10 +61,10 @@ export interface ExecutionStore {
   /** Opaque caller-provided invocation payload (the request body beyond `message`). */
   payload: Record<string, unknown> | null;
   /**
-   * Execution-wide abort signal (fires on the AER execution timeout). Combined
-   * into in-flight OE/LLM fetches via {@link withExecutionSignal} so a timeout
-   * cancels active network I/O instead of leaving it to run. Null outside an
-   * AER execution (e.g. a single Tool Pod call).
+   * Execution-wide abort signal (fires when the OE drains the execution).
+   * Combined into in-flight OE/LLM fetches via {@link withExecutionSignal} so a
+   * drain cancels active network I/O instead of leaving it to run. Null outside
+   * an AER execution (e.g. a single Tool Pod call).
    */
   signal: AbortSignal | null;
   /**
@@ -321,11 +321,11 @@ export function withExecutionSignal(callSignal: AbortSignal): AbortSignal {
 }
 
 /**
- * Whether the current execution's abort signal has fired (execution timeout,
- * drain, or teardown). Lets a catch block tell "the run is being torn down"
- * apart from a genuine failure of the call it was making — the abort reason
- * itself arrives as whichever value the controller was aborted with, which is
- * not reliably an Error.
+ * Whether the current execution's abort signal has fired (drain or teardown).
+ * Lets a catch block tell "the run is being torn down" apart from a genuine
+ * failure of the call it was making — the abort reason itself arrives as
+ * whichever value the controller was aborted with, which is not reliably an
+ * Error.
  */
 export function isExecutionAborted(): boolean {
   return current().signal?.aborted ?? false;

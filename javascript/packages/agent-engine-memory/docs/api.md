@@ -26,6 +26,8 @@
     - [searchEpisodes()](#api-searchepisodes)
     - [searchSemantic()](#api-searchsemantic)
     - [searchTaxonomic()](#api-searchtaxonomic)
+    - [withdrawProcedural()](#api-withdrawprocedural)
+    - [withdrawSemantic()](#api-withdrawsemantic)
   - [MemoryAPIError](#api-memoryapierror)
   - [MemoryAuthError](#api-memoryautherror)
   - [MemoryBadRequestError](#api-memorybadrequesterror)
@@ -50,6 +52,8 @@
     - [searchEpisodes()](#api-searchepisodes-1)
     - [searchSemantic()](#api-searchsemantic-1)
     - [searchTaxonomic()](#api-searchtaxonomic-1)
+    - [withdrawProcedural()](#api-withdrawprocedural-1)
+    - [withdrawSemantic()](#api-withdrawsemantic-1)
   - [MemoryClientError](#api-memoryclienterror)
   - [MemoryConnectionError](#api-memoryconnectionerror)
   - [MemoryIdentityError](#api-memoryidentityerror)
@@ -76,6 +80,8 @@
     - [getTaxonomic()](#api-gettaxonomic-1)
     - [listEpisodic()](#api-listepisodic-1)
     - [retrieveCustom()](#api-retrievecustom-1)
+    - [withdrawProcedural()](#api-withdrawprocedural-2)
+    - [withdrawSemantic()](#api-withdrawsemantic-2)
   - [MemoryRequestContext](#api-memoryrequestcontext)
   - [MemoryRuntime](#api-memoryruntime)
     - [buildContext()](#api-buildcontext-2)
@@ -99,7 +105,9 @@
   - [MemoryChunk](#api-memorychunk)
   - [MemoryOptions](#api-memoryoptions)
   - [MemorySource](#api-memorysource)
+  - [MemoryWithdrawalResult](#api-memorywithdrawalresult)
   - [ProceduralHistoryPage](#api-proceduralhistorypage)
+  - [ReplacementDecision](#api-replacementdecision)
   - [RequestExtras](#api-requestextras)
   - [ResolvedIdentity](#api-resolvedidentity)
   - [RetrievedCustomMemory](#api-retrievedcustommemory)
@@ -270,6 +278,21 @@ getProceduralHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -293,6 +316,21 @@ getProceduralHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -350,6 +388,21 @@ getSemanticHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -375,6 +428,21 @@ Read one predecessor page. Continue with the same reference and filters.
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -459,18 +527,19 @@ Record a single conversation turn (write-accepted semantics).
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; \} |
-| `args.content?` | `string` \| `null` |
-| `args.idempotencyKey?` | `string` \| `null` |
-| `args.isError?` | `boolean` |
-| `args.modelName?` | `string` \| `null` |
-| `args.role` | `string` |
-| `args.sessionId?` | `string` \| `null` |
-| `args.toolCallId?` | `string` \| `null` |
-| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` |
-| `args.toolName?` | `string` \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `occurredAt?`: `Date` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; \} | - |
+| `args.content?` | `string` \| `null` | - |
+| `args.idempotencyKey?` | `string` \| `null` | - |
+| `args.isError?` | `boolean` | - |
+| `args.modelName?` | `string` \| `null` | - |
+| `args.occurredAt?` | `Date` \| `null` | When the turn happened, for turns recorded after the fact such as an imported history. Extraction reads it as the message date, so "last Friday" resolves against it. Defaults to the time of the write. A memory server released before this option ignores it and stores the turn under the time of the write. |
+| `args.role` | `string` | - |
+| `args.sessionId?` | `string` \| `null` | - |
+| `args.toolCallId?` | `string` \| `null` | - |
+| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` | - |
+| `args.toolName?` | `string` \| `null` | - |
 
 **Returns**
 
@@ -833,6 +902,82 @@ searchTaxonomic(args): Promise<object[]>;
 **Returns**
 
 `Promise`\<`object`[]\>
+
+<a id="api-withdrawprocedural"></a>
+
+##### withdrawProcedural()
+
+```ts
+withdrawProcedural(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; `userId?`: `string` \| `null`; \} |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+<a id="api-withdrawsemantic"></a>
+
+##### withdrawSemantic()
+
+```ts
+withdrawSemantic(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+Retire the semantic lineage and exclude it from default retrieval.
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; `userId?`: `string` \| `null`; \} |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+| `args.userId?` | `string` \| `null` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
 
 ***
 
@@ -1387,6 +1532,21 @@ getProceduralHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -1410,6 +1570,21 @@ getProceduralHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1453,6 +1628,21 @@ getSemanticHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -1476,6 +1666,21 @@ getSemanticHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1551,20 +1756,21 @@ recordTurn(args): Promise<{
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} |
-| `args.agentId?` | `string` \| `null` |
-| `args.content?` | `string` \| `null` |
-| `args.idempotencyKey?` | `string` \| `null` |
-| `args.isError?` | `boolean` |
-| `args.modelName?` | `string` \| `null` |
-| `args.role` | `string` |
-| `args.sessionId?` | `string` \| `null` |
-| `args.toolCallId?` | `string` \| `null` |
-| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` |
-| `args.toolName?` | `string` \| `null` |
-| `args.userId?` | `string` \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `occurredAt?`: `Date` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} | - |
+| `args.agentId?` | `string` \| `null` | - |
+| `args.content?` | `string` \| `null` | - |
+| `args.idempotencyKey?` | `string` \| `null` | - |
+| `args.isError?` | `boolean` | - |
+| `args.modelName?` | `string` \| `null` | - |
+| `args.occurredAt?` | `Date` \| `null` | When the turn happened, for turns recorded after the fact. |
+| `args.role` | `string` | - |
+| `args.sessionId?` | `string` \| `null` | - |
+| `args.toolCallId?` | `string` \| `null` | - |
+| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` | - |
+| `args.toolName?` | `string` \| `null` | - |
+| `args.userId?` | `string` \| `null` | - |
 
 **Returns**
 
@@ -1694,6 +1900,88 @@ searchTaxonomic(args): Promise<object[]>;
 **Implementation of**
 
 [`MemoryRuntime`](#api-memoryruntime).[`searchTaxonomic`](#api-searchtaxonomic-2)
+
+<a id="api-withdrawprocedural-1"></a>
+
+##### withdrawProcedural()
+
+```ts
+withdrawProcedural(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+**Implementation of**
+
+[`MemoryCrudClient`](#api-memorycrudclient).[`withdrawProcedural`](#api-withdrawprocedural-2)
+
+<a id="api-withdrawsemantic-1"></a>
+
+##### withdrawSemantic()
+
+```ts
+withdrawSemantic(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+**Implementation of**
+
+[`MemoryCrudClient`](#api-memorycrudclient).[`withdrawSemantic`](#api-withdrawsemantic-2)
 
 ***
 
@@ -2318,6 +2606,21 @@ getProceduralHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -2341,6 +2644,21 @@ getProceduralHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -2376,6 +2694,21 @@ getSemanticHistory(args): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -2399,6 +2732,21 @@ getSemanticHistory(args): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -2474,6 +2822,80 @@ Identity is stamped by the platform.
 `Promise`\<\{
   `count`: `number`;
   `results`: `object`[];
+\}\>
+
+<a id="api-withdrawprocedural-2"></a>
+
+##### withdrawProcedural()
+
+```ts
+withdrawProcedural(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+<a id="api-withdrawsemantic-2"></a>
+
+##### withdrawSemantic()
+
+```ts
+withdrawSemantic(args): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `args` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; \} |
+| `args.ifUserId?` | `string` \| `null` |
+| `args.ifVisibility?` | `string` \| `null` |
+| `args.memoryId` | `string` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
 \}\>
 
 ***
@@ -2602,20 +3024,21 @@ recordTurn(args): Promise<{
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} |
-| `args.agentId?` | `string` \| `null` |
-| `args.content?` | `string` \| `null` |
-| `args.idempotencyKey?` | `string` \| `null` |
-| `args.isError?` | `boolean` |
-| `args.modelName?` | `string` \| `null` |
-| `args.role` | `string` |
-| `args.sessionId?` | `string` \| `null` |
-| `args.toolCallId?` | `string` \| `null` |
-| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` |
-| `args.toolName?` | `string` \| `null` |
-| `args.userId?` | `string` \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `agentId?`: `string` \| `null`; `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `occurredAt?`: `Date` \| `null`; `role`: `string`; `sessionId?`: `string` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} | - |
+| `args.agentId?` | `string` \| `null` | - |
+| `args.content?` | `string` \| `null` | - |
+| `args.idempotencyKey?` | `string` \| `null` | - |
+| `args.isError?` | `boolean` | - |
+| `args.modelName?` | `string` \| `null` | - |
+| `args.occurredAt?` | `Date` \| `null` | When the turn happened, for turns recorded after the fact. |
+| `args.role` | `string` | - |
+| `args.sessionId?` | `string` \| `null` | - |
+| `args.toolCallId?` | `string` \| `null` | - |
+| `args.toolCalls?` | `Record`\<`string`, `unknown`\>[] \| `null` | - |
+| `args.toolName?` | `string` \| `null` | - |
+| `args.userId?` | `string` \| `null` | - |
 
 **Returns**
 
@@ -2897,12 +3320,32 @@ Source type for memory chunks.
 
 ***
 
+<a id="api-memorywithdrawalresult"></a>
+
+### MemoryWithdrawalResult
+
+```ts
+type MemoryWithdrawalResult = z.infer<typeof MemoryWithdrawalResultSchema>;
+```
+
+***
+
 <a id="api-proceduralhistorypage"></a>
 
 ### ProceduralHistoryPage
 
 ```ts
 type ProceduralHistoryPage = z.infer<typeof ProceduralHistoryPageSchema>;
+```
+
+***
+
+<a id="api-replacementdecision"></a>
+
+### ReplacementDecision
+
+```ts
+type ReplacementDecision = z.infer<typeof ReplacementDecisionSchema>;
 ```
 
 ***

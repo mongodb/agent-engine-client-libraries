@@ -65,33 +65,28 @@ def test_classifies_external_api_failures(exc, classification, retryable, status
     assert "secret" not in message
 
 
-def test_atlas_envelope_extracts_redacted_error_code_and_reason():
+def test_atlas_envelope_reports_detail_instead_of_the_status_text_reason():
+    # Atlas's own envelope: `reason` is only the status text; `detail` says why.
     exc = _status_error(
-        403,
+        400,
         json_body={
-            "errorCode": "AtlasError",
-            "reason": "Forbidden access",
-            "detail": "Bearer sk-secret-token-123",
-            "parameters": {"url": "https://user:password@evil.com"},
+            "detail": "Invalid attribute regionName specified.",
+            "error": 400,
+            "errorCode": "INVALID_ATTRIBUTE",
+            "parameters": ["regionName"],
+            "reason": "Bad Request",
         },
     )
     result = classify_tool_api_error(exc, "atlas")
     assert result is not None
     error, message = result
 
-    assert error.error_code == "AtlasError"
-    assert error.reason == "Forbidden access"
-    assert error.classification == "AUTH_FAILED"
-
-    json_str = error.model_dump_json()
-    assert "sk-secret-token-123" not in json_str
-    assert "password" not in json_str
-    assert "Bearer" not in json_str
-    assert "detail" not in json_str
-    assert "parameters" not in json_str
-
-    assert "sk-secret-token-123" not in message
-    assert "password" not in message
+    assert error.error_code == "INVALID_ATTRIBUTE"
+    assert error.reason == "Invalid attribute regionName specified."
+    assert message == (
+        "atlas API call failed: HTTP 400 UNKNOWN — Invalid attribute regionName specified."
+    )
+    assert "parameters" not in error.model_dump_json()
 
 
 def test_atlas_envelope_redacts_secrets_in_error_code_and_reason():
@@ -190,7 +185,7 @@ def test_generic_and_nested_envelopes_are_recognized():
 
 
 def test_unrecognized_envelope_keeps_the_plain_message():
-    exc = _status_error(400, json_body={"detail": "not a recognized field"})
+    exc = _status_error(400, json_body={"hint": "not a recognized field"})
     result = classify_tool_api_error(exc, "svc")
     assert result is not None
     error, message = result

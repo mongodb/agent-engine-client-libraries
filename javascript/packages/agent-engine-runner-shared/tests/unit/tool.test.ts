@@ -62,6 +62,7 @@ import {
   type ToolPodExecuteResponse,
 } from "../../src/index.js";
 import { getCurrentSessionId } from "../../src/context.js";
+import { setDiscoveryTimeoutMsForTest } from "../../src/hooks.js";
 import { streamWithInboundTraceContext } from "../../src/server/inbound_trace_span.js";
 import { RuntimeAgentConfig } from "../../src/agent_config.js";
 import type * as McpToolsModule from "../../src/mcp_tools.js";
@@ -192,8 +193,7 @@ describe("ToolServer.ensureLlmRegistryLoaded", () => {
     // The abandoned build keeps running against the process-global registry, so
     // the id set is not final and the pod cannot resolve models reliably. It is
     // replaced rather than left serving from a registry still being written.
-    const previousTimeout = process.env["RUNNER_EXECUTION_TIMEOUT"];
-    process.env["RUNNER_EXECUTION_TIMEOUT"] = "0.02";
+    setDiscoveryTimeoutMsForTest(20);
     try {
       const runtime = makeMockRuntime();
       runtime.usesPerInvocationBuild = () => true;
@@ -214,11 +214,7 @@ describe("ToolServer.ensureLlmRegistryLoaded", () => {
       expect(fatalWithTerminationMock).toHaveBeenCalledOnce();
       releaseBuild();
     } finally {
-      if (previousTimeout === undefined) {
-        delete process.env["RUNNER_EXECUTION_TIMEOUT"];
-      } else {
-        process.env["RUNNER_EXECUTION_TIMEOUT"] = previousTimeout;
-      }
+      setDiscoveryTimeoutMsForTest(null);
     }
   });
 

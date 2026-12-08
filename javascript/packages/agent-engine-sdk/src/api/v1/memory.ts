@@ -48,6 +48,28 @@ export type BulkCreateSemanticResult = z.infer<
   typeof BulkCreateSemanticResultSchema
 >;
 
+export const MemoryWithdrawalResultSchema = z.looseObject({
+  _id: z.string(),
+  memory_lineage_id: z.string(),
+  version: z.number().int(),
+  is_latest: z.literal(false),
+  lineage_status: z.literal("withdrawn"),
+  withdrawn_at: z.string(),
+});
+export type MemoryWithdrawalResult = z.infer<
+  typeof MemoryWithdrawalResultSchema
+>;
+
+export const ReplacementDecisionSchema = z.looseObject({
+  method: z.string(),
+  action: z.string(),
+  reason: z.string(),
+  changed_at: z.string(),
+  previous_version_id: z.string(),
+  version_id: z.string(),
+});
+export type ReplacementDecision = z.infer<typeof ReplacementDecisionSchema>;
+
 export const SemanticHistoryPageSchema = z.looseObject({
   entries: z.array(
     z.looseObject({
@@ -55,10 +77,19 @@ export const SemanticHistoryPageSchema = z.looseObject({
       memory_lineage_id: z.string(),
       version: z.number().int(),
       is_latest: z.boolean(),
+      consolidation_decision: ReplacementDecisionSchema.nullish(),
     }),
   ),
   count: z.number().int().nonnegative(),
   next_cursor: z.string().nullable(),
+  withdrawal: z
+    .object({
+      lineage_status: z.literal("withdrawn"),
+      withdrawn_at: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  replacement_decision: ReplacementDecisionSchema.nullish(),
 });
 export type SemanticHistoryPage = z.infer<typeof SemanticHistoryPageSchema>;
 

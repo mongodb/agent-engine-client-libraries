@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { ToolMessage } from "@langchain/core/messages";
+import { emptyCheckpoint } from "@langchain/langgraph";
 import { BaseApp } from "@mongodb-js/agent-engine-sdk";
 import {
   AttemptContextSchema,
@@ -952,6 +953,53 @@ describe("App.checkpointer() — mode + URI gating", () => {
       const app = new App({ appName: "Test Agent" });
       expect(app.checkpointer()).toBeNull();
     });
+  });
+
+  it("constructs a durable checkpointer without a MongoDB URI", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "durable-no-uri-"));
+    writeFileSync(
+      join(dir, "agent.yaml"),
+      "name: example\nentrypoint: app:graph\nfeatures:\n  durable_workflow: true\n",
+    );
+    vi.stubEnv("AGENTIC_AGENT_CONFIG_PATH", join(dir, "agent.yaml"));
+    vi.stubEnv("RUNNER_MODE", "aer");
+    delete process.env["MONGODB_URI"];
+    const app = new App({ appName: "Test Agent" });
+    try {
+      const checkpointer = app.checkpointer();
+      expect(checkpointer).toBeInstanceOf(PlatformCheckpointer);
+      expect(checkpointer?.native).toBeNull();
+      expect(app.checkpointer()).toBe(checkpointer);
+      if (checkpointer === null) throw new Error("missing checkpointer");
+      const attempt = create(AttemptContextSchema, {
+        attemptId: "attempt-1",
+        fencingToken: 1n,
+        workflowIdentity: create(WorkflowIdentitySchema, {
+          sessionId: "session-1",
+          executionId: "execution-1",
+        }),
+      });
+      await runWithAttemptContext(attempt, async () => {
+        const config = { configurable: { thread_id: "thread-1" } };
+        const checkpoint = {
+          ...emptyCheckpoint(),
+          channel_values: { value: "durable-state" },
+        };
+        await checkpointer.put(
+          config,
+          checkpoint,
+          { source: "input", step: -1, parents: {} },
+          {},
+        );
+        expect(
+          (await checkpointer.getTuple(config))?.checkpoint.channel_values,
+        ).toEqual({ value: "durable-state" });
+      });
+    } finally {
+      await app.close();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("wraps and caches the native MongoDB saver in AER mode", async () => {

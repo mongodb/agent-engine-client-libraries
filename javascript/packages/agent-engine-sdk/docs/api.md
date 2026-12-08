@@ -48,6 +48,8 @@
     - [retrieveCustom()](#api-retrievecustom)
     - [updateProcedural()](#api-updateprocedural)
     - [updateSemantic()](#api-updatesemantic)
+    - [withdrawProcedural()](#api-withdrawprocedural)
+    - [withdrawSemantic()](#api-withdrawsemantic)
     - [writeTurn()](#api-writeturn)
   - [MemoryHttpError](#api-memoryhttperror)
   - [NullExecutionCallback](#api-nullexecutioncallback)
@@ -103,9 +105,11 @@
   - [MemoryChunk](#api-memorychunk)
   - [MemoryRouteStyle](#api-memoryroutestyle)
   - [MemorySource](#api-memorysource)
+  - [MemoryWithdrawalResult](#api-memorywithdrawalresult)
   - [ModelType](#api-modeltype)
   - [ProceduralHistoryPage](#api-proceduralhistorypage)
   - [PromoteSnapshotResult](#api-promotesnapshotresult)
+  - [ReplacementDecision](#api-replacementdecision)
   - [RetrievedCustomMemory](#api-retrievedcustommemory)
   - [Role](#api-role)
   - [SemanticHistoryPage](#api-semantichistorypage)
@@ -155,11 +159,13 @@
   - [MemoryChunkSchema](#api-memorychunkschema)
   - [MemorySource](#api-memorysource-1)
   - [MemorySourceSchema](#api-memorysourceschema)
+  - [MemoryWithdrawalResultSchema](#api-memorywithdrawalresultschema)
   - [MessageSchema](#api-messageschema)
   - [ModelType](#api-modeltype-1)
   - [ModelTypeSchema](#api-modeltypeschema)
   - [ProceduralHistoryPageSchema](#api-proceduralhistorypageschema)
   - [PromoteSnapshotResultSchema](#api-promotesnapshotresultschema)
+  - [ReplacementDecisionSchema](#api-replacementdecisionschema)
   - [RetrievedCustomMemorySchema](#api-retrievedcustommemoryschema)
   - [SemanticHistoryPageSchema](#api-semantichistorypageschema)
   - [SessionMessageSchema](#api-sessionmessageschema)
@@ -1402,6 +1408,21 @@ getProceduralHistory(params): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
@@ -1428,6 +1449,21 @@ getProceduralHistory(params): Promise<
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1467,11 +1503,26 @@ getSemanticHistory(params): Promise<
   count: number;
   entries: object[];
   next_cursor: string | null;
+  replacement_decision?:   | {
+   [key: string]: unknown;
+     action: string;
+     changed_at: string;
+     method: string;
+     previous_version_id: string;
+     reason: string;
+     version_id: string;
+   }
+     | null;
+  withdrawal?:   | {
+     lineage_status: "withdrawn";
+     withdrawn_at: string | null;
+   }
+     | null;
 }
 | null>;
 ```
 
-Read a bounded page of predecessors for a latest semantic memory reference.
+Read a bounded page of predecessors for a current or withdrawn semantic reference.
 Continue with the returned cursor and the same reference and scope.
 A missing or inaccessible reference returns null.
 
@@ -1497,6 +1548,21 @@ A missing or inaccessible reference returns null.
   `count`: `number`;
   `entries`: `object`[];
   `next_cursor`: `string` \| `null`;
+  `replacement_decision?`:   \| \{
+   \[`key`: `string`\]: `unknown`;
+     `action`: `string`;
+     `changed_at`: `string`;
+     `method`: `string`;
+     `previous_version_id`: `string`;
+     `reason`: `string`;
+     `version_id`: `string`;
+   \}
+     \| `null`;
+  `withdrawal?`:   \| \{
+     `lineage_status`: `"withdrawn"`;
+     `withdrawn_at`: `string` \| `null`;
+   \}
+     \| `null`;
 \}
   \| `null`\>
 
@@ -1641,6 +1707,90 @@ updateSemantic(params): Promise<unknown>;
 
 `Promise`\<`unknown`\>
 
+<a id="api-withdrawprocedural"></a>
+
+##### withdrawProcedural()
+
+```ts
+withdrawProcedural(params): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+Retire a procedural lineage and return its retained version metadata.
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `params` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; `orgId`: `string`; `projectId`: `string`; `signal?`: `AbortSignal`; \} |
+| `params.ifUserId?` | `string` \| `null` |
+| `params.ifVisibility?` | `string` \| `null` |
+| `params.memoryId` | `string` |
+| `params.orgId` | `string` |
+| `params.projectId` | `string` |
+| `params.signal?` | `AbortSignal` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
+<a id="api-withdrawsemantic"></a>
+
+##### withdrawSemantic()
+
+```ts
+withdrawSemantic(params): Promise<{
+[key: string]: unknown;
+  _id: string;
+  is_latest: false;
+  lineage_status: "withdrawn";
+  memory_lineage_id: string;
+  version: number;
+  withdrawn_at: string;
+}>;
+```
+
+Retire a semantic lineage and return its retained version metadata.
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `params` | \{ `ifUserId?`: `string` \| `null`; `ifVisibility?`: `string` \| `null`; `memoryId`: `string`; `orgId`: `string`; `projectId`: `string`; `signal?`: `AbortSignal`; \} |
+| `params.ifUserId?` | `string` \| `null` |
+| `params.ifVisibility?` | `string` \| `null` |
+| `params.memoryId` | `string` |
+| `params.orgId` | `string` |
+| `params.projectId` | `string` |
+| `params.signal?` | `AbortSignal` |
+
+**Returns**
+
+`Promise`\<\{
+\[`key`: `string`\]: `unknown`;
+  `_id`: `string`;
+  `is_latest`: `false`;
+  `lineage_status`: `"withdrawn"`;
+  `memory_lineage_id`: `string`;
+  `version`: `number`;
+  `withdrawn_at`: `string`;
+\}\>
+
 <a id="api-writeturn"></a>
 
 ##### writeTurn()
@@ -1659,11 +1809,12 @@ writeTurn(params): Promise<{
 
 | Parameter | Type |
 | :------ | :------ |
-| `params` | \{ `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `orgId`: `string`; `projectId`: `string`; `role`: `string`; `sessionId?`: `string` \| `null`; `signal?`: `AbortSignal`; `stopReason?`: `string` \| `null`; `tokens?`: `number` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} |
+| `params` | \{ `content?`: `string` \| `null`; `idempotencyKey?`: `string` \| `null`; `isError?`: `boolean`; `modelName?`: `string` \| `null`; `occurredAt?`: `Date` \| `null`; `orgId`: `string`; `projectId`: `string`; `role`: `string`; `sessionId?`: `string` \| `null`; `signal?`: `AbortSignal`; `stopReason?`: `string` \| `null`; `tokens?`: `number` \| `null`; `toolCallId?`: `string` \| `null`; `toolCalls?`: `Record`\<`string`, `unknown`\>[] \| `null`; `toolName?`: `string` \| `null`; `userId?`: `string` \| `null`; \} |
 | `params.content?` | `string` \| `null` |
 | `params.idempotencyKey?` | `string` \| `null` |
 | `params.isError?` | `boolean` |
 | `params.modelName?` | `string` \| `null` |
+| `params.occurredAt?` | `Date` \| `null` |
 | `params.orgId` | `string` |
 | `params.projectId` | `string` |
 | `params.role` | `string` |
@@ -2261,7 +2412,7 @@ framework-owned blob that the platform forwards unchanged on resume.
 | <a id="api-property-resume"></a> `resume?` | `boolean` | Platform suspend/resume plumbing (framework-neutral). |
 | <a id="api-property-resumedata"></a> `resumeData?` | [`JsonValue`](#api-jsonvalue) | - |
 | <a id="api-property-sessionid"></a> `sessionId?` | `string` | - |
-| <a id="api-property-signal"></a> `signal?` | `AbortSignal` | Cancellation signal for execution timeout or forced abort. The runtime (and any agent implementation that honours it) should unwind pending awaits and stop emitting events when this signal fires. Python relies on `asyncio.wait_for` for the same semantics; JS has no implicit cancellation, so the signal must be plumbed explicitly. |
+| <a id="api-property-signal"></a> `signal?` | `AbortSignal` | Cancellation signal for a drained or forced-abort execution. The runtime (and any agent implementation that honours it) should unwind pending awaits and stop emitting events when this signal fires. Python relies on task cancellation for the same semantics; JS has no implicit cancellation, so the signal must be plumbed explicitly. |
 | <a id="api-property-userid"></a> `userId?` | `string` | - |
 | <a id="api-property-workspaceid"></a> `workspaceId?` | `string` | Tenant scope of the executing agent. Framework adapters use it to scope state stores keyed only by sessionId (e.g. the LangGraph checkpoint thread_id) so agents in the same project DB cannot collide. Mirrors Python's `RequestContext.workspace_id`. |
 
@@ -2604,6 +2755,16 @@ type MemorySource = z.infer<typeof MemorySourceSchema>;
 
 ***
 
+<a id="api-memorywithdrawalresult"></a>
+
+### MemoryWithdrawalResult
+
+```ts
+type MemoryWithdrawalResult = z.infer<typeof MemoryWithdrawalResultSchema>;
+```
+
+***
+
 <a id="api-modeltype"></a>
 
 ### ModelType
@@ -2630,6 +2791,16 @@ type ProceduralHistoryPage = z.infer<typeof ProceduralHistoryPageSchema>;
 
 ```ts
 type PromoteSnapshotResult = z.infer<typeof PromoteSnapshotResultSchema>;
+```
+
+***
+
+<a id="api-replacementdecision"></a>
+
+### ReplacementDecision
+
+```ts
+type ReplacementDecision = z.infer<typeof ReplacementDecisionSchema>;
 ```
 
 ***
@@ -3538,6 +3709,23 @@ const MemorySourceSchema: ZodEnum<{
 
 ***
 
+<a id="api-memorywithdrawalresultschema"></a>
+
+### MemoryWithdrawalResultSchema
+
+```ts
+const MemoryWithdrawalResultSchema: ZodObject<{
+  _id: ZodString;
+  is_latest: ZodLiteral<false>;
+  lineage_status: ZodLiteral<"withdrawn">;
+  memory_lineage_id: ZodString;
+  version: ZodNumber;
+  withdrawn_at: ZodString;
+}, $loose>;
+```
+
+***
+
 <a id="api-messageschema"></a>
 
 ### MessageSchema
@@ -3664,12 +3852,32 @@ const ModelTypeSchema: ZodEnum<{
 const ProceduralHistoryPageSchema: ZodObject<{
   count: ZodNumber;
   entries: ZodArray<ZodObject<{
+     consolidation_decision: ZodOptional<ZodNullable<ZodObject<{
+        action: ZodString;
+        changed_at: ZodString;
+        method: ZodString;
+        previous_version_id: ZodString;
+        reason: ZodString;
+        version_id: ZodString;
+     }, $loose>>>;
      id: ZodString;
      is_latest: ZodBoolean;
      memory_lineage_id: ZodString;
      version: ZodNumber;
   }, $loose>>;
   next_cursor: ZodNullable<ZodString>;
+  replacement_decision: ZodOptional<ZodNullable<ZodObject<{
+     action: ZodString;
+     changed_at: ZodString;
+     method: ZodString;
+     previous_version_id: ZodString;
+     reason: ZodString;
+     version_id: ZodString;
+  }, $loose>>>;
+  withdrawal: ZodOptional<ZodNullable<ZodObject<{
+     lineage_status: ZodLiteral<"withdrawn">;
+     withdrawn_at: ZodNullable<ZodString>;
+  }, $strip>>>;
 }, $loose> = SemanticHistoryPageSchema;
 ```
 
@@ -3687,6 +3895,23 @@ const PromoteSnapshotResultSchema: ZodObject<{
   reason: ZodString;
   session_id: ZodString;
   snapshot_id: ZodOptional<ZodString>;
+}, $loose>;
+```
+
+***
+
+<a id="api-replacementdecisionschema"></a>
+
+### ReplacementDecisionSchema
+
+```ts
+const ReplacementDecisionSchema: ZodObject<{
+  action: ZodString;
+  changed_at: ZodString;
+  method: ZodString;
+  previous_version_id: ZodString;
+  reason: ZodString;
+  version_id: ZodString;
 }, $loose>;
 ```
 
@@ -3718,12 +3943,32 @@ const RetrievedCustomMemorySchema: ZodObject<{
 const SemanticHistoryPageSchema: ZodObject<{
   count: ZodNumber;
   entries: ZodArray<ZodObject<{
+     consolidation_decision: ZodOptional<ZodNullable<ZodObject<{
+        action: ZodString;
+        changed_at: ZodString;
+        method: ZodString;
+        previous_version_id: ZodString;
+        reason: ZodString;
+        version_id: ZodString;
+     }, $loose>>>;
      id: ZodString;
      is_latest: ZodBoolean;
      memory_lineage_id: ZodString;
      version: ZodNumber;
   }, $loose>>;
   next_cursor: ZodNullable<ZodString>;
+  replacement_decision: ZodOptional<ZodNullable<ZodObject<{
+     action: ZodString;
+     changed_at: ZodString;
+     method: ZodString;
+     previous_version_id: ZodString;
+     reason: ZodString;
+     version_id: ZodString;
+  }, $loose>>>;
+  withdrawal: ZodOptional<ZodNullable<ZodObject<{
+     lineage_status: ZodLiteral<"withdrawn">;
+     withdrawn_at: ZodNullable<ZodString>;
+  }, $strip>>>;
 }, $loose>;
 ```
 

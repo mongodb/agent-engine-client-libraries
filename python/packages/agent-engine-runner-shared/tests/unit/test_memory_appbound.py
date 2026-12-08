@@ -6,6 +6,7 @@ contextvar getters are monkeypatched to drive ``request_context()``.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import MagicMock
@@ -531,7 +532,38 @@ def test_record_turn_user_maps_to_message() -> None:
         include_user_turn=True,
         metadata=None,
         idempotency_key=None,
+        occurred_at=None,
     )
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_record_turn_forwards_occurred_at(role: str) -> None:
+    tenant = MagicMock()
+    tenant.memory_writer = object()
+    rt = AppBoundRuntime(tenant)
+
+    out = rt.record_turn(
+        role=role,
+        content="hi",
+        session_id="s-1",
+        user_id="u-1",
+        occurred_at="2024-03-01T09:30:00Z",
+    )
+
+    assert out.acknowledged is True
+    _, kwargs = tenant.write_turn_async.call_args
+    assert kwargs["occurred_at"] == datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+
+
+def test_record_turn_without_occurred_at_forwards_none() -> None:
+    tenant = MagicMock()
+    tenant.memory_writer = object()
+    rt = AppBoundRuntime(tenant)
+
+    rt.record_turn(role="user", content="hi", session_id="s-1", user_id="u-1")
+
+    _, kwargs = tenant.write_turn_async.call_args
+    assert kwargs["occurred_at"] is None
 
 
 def test_record_turn_forwards_idempotency_key_user() -> None:
@@ -1310,6 +1342,73 @@ def test_procedural_history_facade_appbound_reaches_real_client(monkeypatch, sta
             "user_id": "ambient-user",
             "limit": "2",
             "cursor": "opaque+cursor=",
+        }
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("kind", ["semantic", "procedural"])
+@pytest.mark.parametrize("status", [200, 403, 404])
+def test_withdrawal_facade_appbound_reaches_real_client(monkeypatch, kind, status):
+    import httpx
+    from agent_engine_sdk_memory import Memory
+    from agent_engine_sdk_memory._client import MemoryClient
+    from agent_engine_sdk_memory.errors import MemoryIdentityError
+
+    from agent_engine_runner_shared.runtime import TenantRuntime
+
+    _set_ambient(monkeypatch, user_id="ambient-user")
+    result = {
+        "_id": "retired",
+        "memory_lineage_id": "lineage",
+        "version": 3,
+        "is_latest": False,
+        "lineage_status": "withdrawn",
+        "withdrawn_at": "2026-01-01T00:00:00Z",
+        "previous_version_id": "prior",
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(status, json=result)
+
+    client = MemoryClient("https://oe.test", transport=httpx.MockTransport(handler))
+    tenant = object.__new__(TenantRuntime)
+    tenant.org_id, tenant.project_id = "trusted-org", "trusted-project"
+    tenant._memory_engine = client
+    memory = Memory(runtime=AppBoundRuntime(tenant), client=AppBoundCrudClient(tenant))
+    method = getattr(memory, "withdraw_" + kind)
+    try:
+        with pytest.raises(MemoryIdentityError):
+            method("latest", user_id="foreign")
+        with pytest.raises(MemoryIdentityError):
+            getattr(memory.bind(MemoryRequestContext(user_id="foreign")), "withdraw_" + kind)(
+                "latest"
+            )
+        assert not requests
+        if status == 200:
+            assert method("latest", if_visibility="shared") == result
+        else:
+            from agent_engine_sdk_memory.errors import (
+                MemoryAPIError,
+                MemoryAuthError,
+                MemoryBadRequestError,
+            )
+
+            expected = MemoryAuthError if status == 403 else MemoryBadRequestError
+            with pytest.raises(MemoryAPIError) as exc:
+                method("latest", if_visibility="shared")
+            assert isinstance(exc.value, expected)
+            assert exc.value.status == status
+        assert json.loads(requests[0].content)["user_id"] == "ambient-user"
+        assert requests[0].url.path == f"/api/v1/memory/{kind}/latest/withdraw"
+        assert dict(requests[0].url.params) == {
+            "org_id": "trusted-org",
+            "project_id": "trusted-project",
+            "if_user_id": "ambient-user",
+            "user_id": "ambient-user",
+            "if_visibility": "shared",
         }
     finally:
         client.close()

@@ -64,6 +64,82 @@ paths:
 """
 
 
+# Reduced from the Atlas Admin API v2 cluster schemas: a polymorphic base
+# whose subtypes include it through allOf, a regionName that declares
+# `type: object` over overlapping string value lists, and per-provider
+# hardware specs that accept the same instance sizes.
+ATLAS_CLUSTER_SPEC = """\
+openapi: 3.0.1
+info:
+  title: Atlas
+  version: "2.0"
+servers:
+  - url: https://cloud.example
+paths:
+  /groups/{groupId}/clusters:  # group-refs:ignore — Atlas's wire name
+    post:
+      operationId: createGroupCluster
+      parameters:
+        - name: groupId  # group-refs:ignore — Atlas's wire name
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClusterDescription'}
+      responses:
+        "201": {description: created}
+components:
+  schemas:
+    ClusterDescription:
+      type: object
+      properties:
+        name: {type: string}
+        regionConfigs:
+          type: array
+          items: {$ref: '#/components/schemas/CloudRegionConfig'}
+    CloudRegionConfig:
+      title: Cloud Service Provider Settings
+      type: object
+      discriminator:
+        propertyName: providerName
+        mapping:
+          AWS: '#/components/schemas/AWSRegionConfig'
+          AZURE: '#/components/schemas/AzureRegionConfig'
+      oneOf:
+        - $ref: '#/components/schemas/AWSRegionConfig'
+        - $ref: '#/components/schemas/AzureRegionConfig'
+      properties:
+        providerName: {type: string, enum: [AWS, AZURE]}
+        regionName:
+          type: object
+          oneOf:
+            - {title: AWS Regions, type: string, enum: [US_EAST_1, US_WEST_2]}
+            - {title: Azure Regions, type: string, enum: [US_EAST_2, US_WEST_2]}
+        electableSpecs:
+          type: object
+          oneOf:
+            - {type: object, properties: {instanceSize: {type: string, enum: [M10, M20]}}}
+            - {type: object, properties: {instanceSize: {type: string, enum: [M10, M30]}}}
+    AWSRegionConfig:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/CloudRegionConfig'
+        - type: object
+          properties:
+            readOnlySpecs: {type: object}
+    AzureRegionConfig:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/CloudRegionConfig'
+        - type: object
+          properties:
+            readOnlySpecs: {type: object}
+"""
+
+
 def _connector_dir(tmp_path: Path, spec: str = SPEC) -> Path:
     out = tmp_path / "connectors" / "weather"
     out.mkdir(parents=True)
@@ -1052,6 +1128,127 @@ servers:""",
         jsonschema.Draft202012Validator(schema).validate(
             {"body": {"region": {"value": "root", "child": {"value": "leaf"}}}}
         )
+
+    @pytest.mark.parametrize(
+        ("region_schema", "region", "accepted"),
+        [
+            # A recursive schema keeps its $ref, so the sibling oneOf is
+            # rewritten beside it rather than through inlining.
+            pytest.param(
+                "{$ref: '#/components/schemas/Node', oneOf: [{required: [value]}, {required: [child]}]}",
+                {"value": "root", "child": {"value": "leaf"}},
+                True,
+                id="ref-sibling-both-branches",
+            ),
+            pytest.param(
+                "{$ref: '#/components/schemas/Node', oneOf: [{required: [value]}, {required: [child]}]}",
+                {},
+                False,
+                id="ref-sibling-no-branch",
+            ),
+            pytest.param(
+                "{anyOf: [{type: string}], oneOf: [{enum: [a, b]}, {enum: [b, c]}]}",
+                "b",
+                True,
+                id="beside-anyof-both-branches",
+            ),
+            pytest.param(
+                "{anyOf: [{type: string}], oneOf: [{enum: [a, b]}, {enum: [b, c]}]}",
+                "d",
+                False,
+                id="beside-anyof-no-branch",
+            ),
+        ],
+    )
+    def test_oneof_accepts_a_value_several_branches_accept(
+        self, tmp_path, region_schema, region, accepted
+    ):
+        spec = SPEC.replace(
+            "servers:",
+            """components:
+  schemas:
+    Node:
+      type: object
+      properties:
+        value: {type: string}
+        child: {$ref: '#/components/schemas/Node'}
+servers:""",
+        ).replace(
+            "                region: {type: string}",
+            f"                region: {region_schema}",
+        )
+        out = _connector_dir(tmp_path, spec)
+        schema = (
+            load_tool_defs(
+                compile_catalog(str(out / "spec.yaml"), name="weather", out_dir=out).catalog
+            )
+            .tools[1]
+            .inputSchema
+        )
+        import jsonschema
+
+        valid = jsonschema.Draft202012Validator(schema).is_valid({"body": {"region": region}})
+
+        assert valid is accepted
+
+    @pytest.mark.parametrize(
+        ("region", "accepted"),
+        [
+            pytest.param({"providerName": "AWS", "regionName": "US_EAST_1"}, True, id="aws-region"),
+            # US_WEST_2 is in both value lists; oneOf would reject it.
+            pytest.param(
+                {"providerName": "AZURE", "regionName": "US_WEST_2"}, True, id="shared-region"
+            ),
+            # M10 is valid in both hardware specs; oneOf would reject it.
+            pytest.param(
+                {
+                    "providerName": "AWS",
+                    "regionName": "US_EAST_1",
+                    "electableSpecs": {"instanceSize": "M10"},
+                },
+                True,
+                id="shared-instance-size",
+            ),
+            pytest.param(
+                {"providerName": "NOT_A_CLOUD", "regionName": "US_EAST_1"},
+                False,
+                id="unknown-provider",
+            ),
+            pytest.param(
+                {"providerName": "AWS", "regionName": "MARS_1"}, False, id="unknown-region"
+            ),
+        ],
+    )
+    def test_atlas_polymorphic_region_config_validates_real_requests(
+        self, tmp_path, region, accepted
+    ):
+        out = _connector_dir(tmp_path, ATLAS_CLUSTER_SPEC)
+        definitions = load_tool_defs(
+            compile_catalog(str(out / "spec.yaml"), name="atlas", out_dir=out).catalog
+        )
+        operation = definitions.tools[0]
+        # Subtypes that include their base through allOf leave no cycle
+        # behind, so the schema needs no definitions a model must expand.
+        assert "$defs" not in operation.inputSchema
+
+        requests: list[httpx.Request] = []
+        arguments = {
+            "groupId": "g1",  # group-refs:ignore — Atlas's wire name
+            "body": {"name": "demo-m0-1118", "regionConfigs": [region]},
+        }
+        with ConnectorExecutor(
+            definitions,
+            transport=httpx.MockTransport(
+                lambda request: requests.append(request) or httpx.Response(201, text="ok")
+            ),
+        ) as executor:
+            if accepted:
+                executor.execute(operation.name, arguments, env={})
+            else:
+                with pytest.raises(ValueError, match="do not match the compiled input schema"):
+                    executor.execute(operation.name, arguments, env={})
+
+        assert len(requests) == (1 if accepted else 0)
 
     def test_wrong_kind_path_item_reference_fails_with_path_context(self, tmp_path):
         spec = SPEC.replace(

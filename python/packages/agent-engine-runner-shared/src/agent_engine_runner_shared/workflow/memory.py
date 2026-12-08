@@ -3,10 +3,11 @@
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, List, Optional, Protocol, TypedDict
+from typing import Any, Dict, List, Optional, Protocol, TypedDict
 
 from agent_engine_sdk.models import LLMResponse
 
+from agent_engine_runner_shared.context import RunMetadataState
 from agent_engine_runner_shared.generated.workflow.v1.activity_pb2 import (
     ActivityContext,
     ActivityMemoryCommand,
@@ -33,6 +34,7 @@ class _TurnIdentity(TypedDict):
     project_id: str
     agent_id: str
     idempotency_key: str
+    metadata: Optional[Dict[str, Any]]
 
 
 class _WorkflowMemoryClient(Protocol):
@@ -60,8 +62,16 @@ def validate_durable_memory_identity(
 class DurableMemoryState:
     """Own durable Memory projection, delivery, and pending user input."""
 
-    def __init__(self, pending_user_message: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        pending_user_message: Optional[str] = None,
+        run_metadata: Optional[RunMetadataState] = None,
+    ) -> None:
         self._pending_user_message = pending_user_message
+        self._run_metadata = run_metadata
+        self._recorded_metadata: Optional[Dict[str, Any]] = None
+        self._has_recorded = False
+        self._warned_metadata_changed = False
         self._lock = threading.Lock()
 
     def synchronize_llm(
@@ -73,7 +83,7 @@ class DurableMemoryState:
         user_id: Optional[str],
     ) -> None:
         """Synchronize one live or replayed LLM outcome."""
-        projection = DurableMemoryProjection.from_activity(context, user_id)
+        projection = self._projection(context, user_id)
         self._synchronize(client, context, projection, self._llm_writes(projection, result))
 
     def acknowledge(self, client: _WorkflowMemoryClient, context: ActivityContext) -> None:
@@ -104,7 +114,7 @@ class DurableMemoryState:
         tool_name: str,
     ) -> None:
         """Synchronize one live or replayed tool outcome."""
-        projection = DurableMemoryProjection.from_activity(context, user_id)
+        projection = self._projection(context, user_id)
         writes: List[MemoryWrite] = []
         if result != {CALL_INTERRUPTED_ARTIFACT_KEY: True}:
             content = normalize_content(result)
@@ -116,6 +126,14 @@ class DurableMemoryState:
                     extra={"activity_id": context.activity_id},
                 )
         self._synchronize(client, context, projection, writes)
+
+    def _projection(
+        self,
+        context: ActivityContext,
+        user_id: Optional[str],
+    ) -> "DurableMemoryProjection":
+        metadata = self._run_metadata.get() if self._run_metadata is not None else None
+        return DurableMemoryProjection.from_activity(context, user_id, metadata)
 
     @staticmethod
     def _llm_writes(
@@ -171,6 +189,23 @@ class DurableMemoryState:
         )
         with self._lock:
             self._pending_user_message = None
+            if not writes:
+                return
+            changed = self._has_recorded and projection.metadata != self._recorded_metadata
+            self._has_recorded = True
+            self._recorded_metadata = projection.metadata
+            if not changed or self._warned_metadata_changed:
+                return
+            self._warned_metadata_changed = True
+        # Turns already recorded are not rewritten, so they stay in the Memory
+        # pool their metadata put them in. The agent author has to move the
+        # set_run_metadata call ahead of the first model or tool call.
+        logger.warning(
+            "Run metadata changed after turns of this run were recorded; the "
+            "earlier turns keep the metadata they were recorded with. Call "
+            "set_run_metadata before the first model or tool call.",
+            extra={"activity_id": context.activity_id},
+        )
 
 
 @dataclass(frozen=True)
@@ -184,12 +219,14 @@ class DurableMemoryProjection:
     project_id: str
     workspace_id: str
     user_id: str
+    metadata: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_activity(
         cls,
         context: ActivityContext,
         user_id: Optional[str],
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> "DurableMemoryProjection":
         identity = context.workflow_identity
         scope = identity.tenant_scope
@@ -206,6 +243,7 @@ class DurableMemoryProjection:
             project_id=scope.project_id,
             workspace_id=scope.workspace_id,
             user_id=user_id,
+            metadata=metadata,
         )
 
     def user_input(self, content: str) -> MemoryWrite:
@@ -255,6 +293,7 @@ class DurableMemoryProjection:
             "project_id": self.project_id,
             "agent_id": self.workspace_id,
             "idempotency_key": write_id,
+            "metadata": self.metadata,
         }
 
     @staticmethod

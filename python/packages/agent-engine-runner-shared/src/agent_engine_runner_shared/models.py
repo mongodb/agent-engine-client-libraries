@@ -112,9 +112,12 @@ class InterruptResult(BaseModel):
     Contains the suspend payload directly (framework-agnostic) rather than
     wrapping LangGraph-specific Interrupt objects. Any framework-specific
     state needed to resume (LangGraph checkpoint id, ADK function-call
-    correlation, etc.) is carried opaquely in ``metadata`` — the AER never
-    inspects it; the framework adapter writes it on suspend and reads it back
-    from ``RequestContext.metadata`` on resume.
+    correlation, etc.) is carried opaquely in ``metadata``: the framework
+    adapter writes it on suspend and reads it back from
+    ``RequestContext.metadata`` on resume. The AER reads none of the adapter's
+    keys. It adds the run's metadata under the reserved key
+    ``agent_engine_run_metadata`` on suspend and removes that key on resume
+    before the adapter sees the state.
     """
 
     suspend_payload: Any = Field(

@@ -1563,6 +1563,30 @@ class TestApp:
         mock_runtime.register_query_plugin.assert_not_called()
         mock_runtime.register_and_run.assert_called_once()
 
+    def test_run_skips_query_plugin_for_durable_checkpointer_without_native_saver(self):
+        from agent_engine_runner_shared import RuntimeMode
+
+        from agent_engine_sdk_langgraph.platform_checkpointer import (
+            PlatformCheckpointer,
+        )
+
+        app = App(app_name="Test Agent")
+        app._builder_fn = lambda: MagicMock()
+        mock_runtime = MagicMock()
+        mock_runtime.mode = RuntimeMode.AER
+        app._runtime = mock_runtime
+        with (
+            patch.object(App, "_register_hooks"),
+            patch("agent_engine_runner_shared.tracing.setup._run_instrumentor"),
+            patch.object(
+                App, "checkpointer", return_value=PlatformCheckpointer(native=None)
+            ),
+        ):
+            app.run()
+
+        mock_runtime.register_query_plugin.assert_not_called()
+        mock_runtime.register_and_run.assert_called_once()
+
     def test_run_swallows_checkpointer_construction_failure(self):
         """Checkpointer construction raising (bad URI, auth, etc.) must not
         take down App.run() — the rest of the AER still starts; query
@@ -1764,6 +1788,31 @@ class TestAppCheckpointer:
         app._runtime = mock_runtime
 
         assert app.checkpointer() is None
+
+    def test_durable_checkpointer_needs_no_mongodb_uri(self):
+        from agent_engine_runner_shared import RuntimeMode
+        from agent_engine_runner_shared.agent_config import (
+            AgentFeatureConfig,
+            RuntimeAgentConfig,
+        )
+
+        from agent_engine_sdk_langgraph.platform_checkpointer import (
+            PlatformCheckpointer,
+        )
+
+        app = App(app_name="Test Agent")
+        mock_runtime = MagicMock()
+        mock_runtime.mode = RuntimeMode.AER
+        mock_runtime.mongodb_uri = None
+        mock_runtime.agent_config = RuntimeAgentConfig(
+            features=AgentFeatureConfig(durable_workflow=True)
+        )
+        app._runtime = mock_runtime
+
+        saver = app.checkpointer()
+        assert isinstance(saver, PlatformCheckpointer)
+        assert saver.native is None
+        assert app.checkpointer() is saver
 
     def test_checkpointer_returns_none_outside_aer_mode(self):
         """App.checkpointer() returns None and logs a warning in non-AER modes."""
@@ -3380,3 +3429,97 @@ async def test_native_oauth_failure_replay_on_a_replacement_runtime(
         assert type(failure) is ExternalAPICallError
         assert str(failure) == "Tool execution error: GitHub has no user alice"
         assert failure.tool_api_error == rejected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("durable", [False, True], ids=["direct-sync", "durable-async"])
+@pytest.mark.parametrize("failure", ["api-answered", "api-timeout", "platform"])
+async def test_delegated_tool_api_error_reaches_the_model_and_unknown_outcomes_end_the_run(
+    failure: str, durable: bool
+) -> None:
+    """A delegated call's API answer is the tool's answer; an unknown outcome fails the run.
+
+    ToolNode re-raises every error except invalid arguments, so an API error
+    such as an unknown user would otherwise fail the run. A timeout or a
+    platform failure may follow a call that took effect, so the model must
+    not see it as a failed call to try again.
+    """
+    from agent_engine_runner_shared import (
+        ExternalAPICallError,
+        RuntimeMode,
+        ToolPlatformError,
+    )
+    from agent_engine_runner_shared.generated.workflow.v1.common_pb2 import (
+        WorkflowIdentity,
+    )
+    from agent_engine_runner_shared.generated.workflow.v1.runtime_pb2 import (
+        AttemptContext,
+    )
+    from agent_engine_runner_shared.tool_api_error import ToolAPIError
+    from agent_engine_runner_shared.workflow import attempt_context_scope
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode
+
+    app = App(app_name="Test Agent")
+    app._runtime.mode = RuntimeMode.AER
+
+    @app.tool(is_local=False, provider="github", scopes=["repo"])
+    def list_repositories(owner: str) -> str:
+        """List a user's repositories."""
+        raise AssertionError("the platform makes delegated calls")
+
+    mock_wrapper = MagicMock()
+    raised = {
+        "api-answered": ExternalAPICallError(
+            "GitHub has no user alice",
+            ToolAPIError(
+                provider_type="github", classification="AUTH_FAILED", http_status=401
+            ),
+        ),
+        "api-timeout": ExternalAPICallError(
+            "GitHub did not answer",
+            ToolAPIError(
+                provider_type="github", classification="TIMEOUT", http_status=None
+            ),
+        ),
+        "platform": ToolPlatformError("OE did not acknowledge tool result settlement"),
+    }[failure]
+    mock_wrapper.execute_tool.side_effect = raised
+    builder = StateGraph(MessagesState)
+    builder.add_node("tools", ToolNode(app.get_tools()))
+    builder.add_edge(START, "tools")
+    builder.add_edge("tools", END)
+    graph = builder.compile()
+    call = {"id": "call-1", "name": "list_repositories", "args": {"owner": "alice"}}
+    initial = {"messages": [AIMessage(content="", tool_calls=[call])]}
+    attempt = AttemptContext(
+        workflow_identity=WorkflowIdentity(execution_id="execution"),
+        attempt_id="attempt",
+        fencing_token=1,
+    )
+
+    async def run() -> dict:
+        """Run the graph as a plain sync call, or async inside a durable attempt."""
+        if not durable:
+            return graph.invoke(initial)
+        with attempt_context_scope(attempt):
+            return await graph.ainvoke(initial)
+
+    tokens = set_execution_context(
+        execution_id="exec-1",
+        wrapper=mock_wrapper,
+        oe_url="http://localhost:8080",
+    )
+    try:
+        if failure != "api-answered":
+            with pytest.raises(type(raised)):
+                await run()
+            return
+        result = await run()
+    finally:
+        clear_execution_context(tokens)
+
+    [message] = result["messages"][1:]
+    assert message.status == "error"
+    assert "GitHub has no user alice" in message.content

@@ -24,7 +24,6 @@ import {
 import { explicitFeatures, RuntimeAgentConfig } from "../agent_config.js";
 import { fatalWithTermination } from "../launcher.js";
 import { getLogger } from "../logger.js";
-import { TimeoutError, withTimeout } from "../timeout.js";
 import { withMetrics } from "../metrics.js";
 import {
   AERExecuteResponseSchema,
@@ -105,7 +104,6 @@ import {
   LLM_INVOCATION_ERROR_CODE,
   LLM_INVOCATION_ERROR_SOURCE,
   POLICY_DENIED_ERROR_CODE,
-  RUN_TIMEOUT_ERROR_CODE,
   TEXT,
   TIMEOUT_ERROR_CODE,
   TOOL_CREDENTIAL_REJECTED_ERROR_CODE,
@@ -134,47 +132,17 @@ import {
 
 const logger = getLogger("agent_engine_runner_shared.server.aer");
 
-// Whole-turn execution timeout. The platform stamps it in vm-mode; this default
-// covers local development. It sits under the 70-minute stream
-// deadline so the runner, not the stream, ends a long turn.
-const EXECUTION_TIMEOUT_MS =
-  getEnvFloat("RUNNER_EXECUTION_TIMEOUT", 3600.0) * 1000;
-
 /** A per-execution build whose caller gave up while it was still running. */
 interface AbandonedBuild {
   build: Promise<unknown>;
   graceTimer: NodeJS.Timeout;
 }
 
-/**
- * How long an abandoned per-execution build may keep running past its deadline
- * before the pod gives up on it and exits for replacement.
- *
- * Read per call so it stays a deployment knob. The build already ran for the
- * whole execution timeout before being abandoned, and the spec asks builders to
- * stay lightweight, so anything past this is not going to settle.
- */
 function abandonedBuildGraceMs(): number {
   return getEnvFloat("RUNNER_ABANDONED_BUILD_GRACE", 60.0) * 1000;
 }
 
-// Ordered durable chunk acknowledgement (negotiated: the engine stamps
-// durable_ack_enabled when the workspace advertised the durable_ack
-// capability). The whole turn's budget bounds the sender's in-order retries:
-// the platform's stream deadline is what the caller was promised, so retrying
-// a batch past it would only produce output nobody is left to read. Mirrors
-// Python's DURABLE_ACK_TURN_BUDGET_S.
-const DURABLE_ACK_TURN_BUDGET_MS = EXECUTION_TIMEOUT_MS;
-// A failing turn drains its outstanding chunks best-effort, bounded well below
-// the turn budget: the ERROR terminal and its settlement must not be held on
-// the network while the engine is unresponsive. Mirrors Python's
-// DURABLE_ACK_ERROR_DRAIN_TIMEOUT_S.
 const DURABLE_ACK_ERROR_DRAIN_TIMEOUT_MS = 5_000;
-// Tolerance for deciding that a settlement that ran out of budget did so at
-// the execution's deadline (and is therefore the timeout's to settle): the
-// settle's own deadline is computed from the same instant and can raise a
-// fraction of a millisecond early on float rounding.
-const SETTLEMENT_DEADLINE_TOLERANCE_MS = 5;
 
 // Per-request OE callback timeout.
 const REQUEST_TIMEOUT_MS = getRequestTimeout() * 1000;
@@ -353,8 +321,7 @@ function getPendingSessionFinishes(server: {
 
 /**
  * Build a Promise that rejects when `signal` fires (or immediately if it is
- * already aborted). Used to race against `iter.next()` so a timeout can unwind
- * a pending `await` instead of waiting for the next event.
+ * already aborted).
  *
  * The listener is registered once per execution (the returned promise is
  * reused across every iter.next() race), so this does not accumulate listeners.
@@ -568,19 +535,11 @@ export class AERServer extends BaseServer {
     return (this._journalGeneration ??= new Map());
   }
 
-  /**
-   * Build the graph for this invocation, bounded by the execution timeout.
-   *
-   * The builder does its own I/O and may be async, so it is awaited here: this
-   * is author I/O running before the whole-turn timeout starts, and a stalled
-   * builder would otherwise hold /execute open indefinitely. A global agent
-   * resolves to `undefined` without awaiting anything.
-   */
   private async buildGraphForInvocation(
     executionId: string,
     agentInput: AgentInput,
     ctx: RequestContext,
-    timeoutMs: number = EXECUTION_TIMEOUT_MS,
+    drainSignal: AbortSignal,
   ): Promise<unknown> {
     const pendingGraph =
       this.runtime.buildGraph?.(agentInput, ctx) ?? Promise.resolve(undefined);
@@ -590,15 +549,19 @@ export class AERServer extends BaseServer {
     };
     void pendingGraph.then(markSettled, markSettled);
 
+    let onDrain = (): void => {};
+    const drained = new Promise<never>((_resolve, reject) => {
+      onDrain = () =>
+        reject(
+          new Error("Execution stopped: drained while the graph was building"),
+        );
+      if (drainSignal.aborted) onDrain();
+      else drainSignal.addEventListener("abort", onDrain, { once: true });
+    });
     try {
-      return await withTimeout(
-        pendingGraph,
-        timeoutMs,
-        () =>
-          `the per-execution graph build did not complete within ${timeoutMs / 1000} seconds`,
-      );
+      return await Promise.race([pendingGraph, drained]);
     } catch (error) {
-      if (error instanceof TimeoutError && !buildSettled) {
+      if (drainSignal.aborted && !buildSettled) {
         // The caller is gone but the build is still running. Keep its execution
         // registered as work until it settles, so a drain cannot report this
         // pod idle while author code is live. The build itself is not
@@ -607,6 +570,8 @@ export class AERServer extends BaseServer {
         this.trackAbandonedBuild(executionId, pendingGraph);
       }
       throw error;
+    } finally {
+      drainSignal.removeEventListener("abort", onDrain);
     }
   }
 
@@ -642,53 +607,6 @@ export class AERServer extends BaseServer {
   }
 
   /**
-   * Report a deadline breach the way the platform expects: a terminal ERROR
-   * chunk and callback carrying the timeout error code, then a 504 that the
-   * outer handler re-raises without reporting a second time.
-   *
-   * Shared by the whole-turn deadline and the graph-build deadline, which are
-   * the same bound and reach the caller the same way.
-   */
-  private async reportDeadlineBreach(
-    request: ExecuteRequest,
-    stageCallback: (
-      status: string,
-      fields?: ExecutorCallbackFields,
-    ) => ExecutorCallbackRequest,
-  ): Promise<never> {
-    const errorMsg = `Execution timed out after ${EXECUTION_TIMEOUT_MS / 1000} seconds`;
-    try {
-      await this.sendStreamChunk(
-        request.platform_api_url,
-        request.execution_id,
-        ERROR,
-        "",
-        errorMsg,
-        { error_code: RUN_TIMEOUT_ERROR_CODE },
-      );
-    } catch (chunkErr) {
-      logger.error(
-        { err: chunkErr },
-        `Failed to deliver ERROR chunk for execution ${request.execution_id} after retries`,
-      );
-    }
-    stageCallback("ERROR", {
-      error: errorMsg,
-      metadata: { error_code: RUN_TIMEOUT_ERROR_CODE },
-    });
-    const httpError = new Error(errorMsg) as Error & {
-      statusCode: number;
-      alreadyReported?: boolean;
-    };
-    httpError.statusCode = 504;
-    // Terminal ERROR chunk + callback are already sent above. Mark the error so
-    // the outer catch re-raises without reporting a second time — mirrors
-    // Python's `except HTTPException: raise`.
-    httpError.alreadyReported = true;
-    throw httpError;
-  }
-
-  /**
    * Take the pod out of service after a build that never settled.
    *
    * The build still holds the registry lock, so nothing this process does can
@@ -699,8 +617,8 @@ export class AERServer extends BaseServer {
   private exitForUnsettledBuild(executionId: string): void {
     void fatalWithTermination(
       `A per-execution graph build for execution ${executionId} did not ` +
-        `settle within ${abandonedBuildGraceMs() / 1000}s of its invocation ` +
-        "deadline, so this pod can no longer serve the agent.",
+        `settle within ${abandonedBuildGraceMs() / 1000}s of its execution ` +
+        "being drained, so this pod can no longer serve the agent.",
     );
   }
 
@@ -1235,18 +1153,7 @@ export class AERServer extends BaseServer {
       this.drainRegistry,
     );
 
-    // Execution-wide cancellation. Python relies on asyncio.wait_for to cancel
-    // the inner coroutine on timeout; Node has no implicit cancellation, so a
-    // timeout (below) — or an execution drain, via the registry attach below —
-    // aborts this controller, which is (1) raced against
-    // iter.next() in executeViaAgentStream to stop consuming promptly and (2)
-    // threaded through the execution context (`signal`) so requestOeApproval and
-    // the SSE stream abort their in-flight OE/LLM fetches — together cancelling
-    // active network I/O rather than leaving it to run.
     const abortController = new AbortController();
-    // Give the drain receiver the same handle the execution timeout uses, so
-    // a drain has exactly the timeout's reach. If the drain landed before this
-    // point (between admission and here), the attach aborts immediately.
     this.drainRegistry.attachController(request.execution_id, abortController);
 
     let durableAttempt: AttemptContext | null = null;
@@ -1330,15 +1237,6 @@ export class AERServer extends BaseServer {
             : null,
       },
       async () => {
-        // The execution's original absolute deadline: successful settlement
-        // must not outlive it, so a turn whose budget expired cannot be
-        // presented as completed.
-        const executionDeadlineMs = performance.now() + EXECUTION_TIMEOUT_MS;
-        const timeoutHandle = setTimeout(
-          () => abortController.abort(),
-          EXECUTION_TIMEOUT_MS,
-        );
-
         const ctx: RequestContext = {
           executionId: request.execution_id,
           sessionId: sessionId,
@@ -1473,41 +1371,21 @@ export class AERServer extends BaseServer {
 
           let suspendedCapture: CancelledHistoryCapture | null = null;
           let executionOutcome: InterruptResult | StreamingResult;
-          let graph: unknown;
-          try {
-            graph = await this.buildGraphForInvocation(
-              request.execution_id,
-              agentInput,
-              ctx,
+          const graph = await this.buildGraphForInvocation(
+            request.execution_id,
+            agentInput,
+            ctx,
+            abortController.signal,
+          );
+          // A build that settles normally can still belong to an invocation
+          // that was cancelled while it ran. Re-check before materializing,
+          // or the author's input-preparation hook starts after the Stop:
+          // the stream's abort race cannot prevent it, because the iterator's
+          // first next() is evaluated before the race.
+          if (abortController.signal.aborted) {
+            throw new Error(
+              "Execution stopped: cancelled while the graph was building",
             );
-            // A build that settles normally can still belong to an invocation
-            // that was cancelled while it ran. Re-check before materializing,
-            // or the author's input-preparation hook starts after the Stop:
-            // the stream's abort race cannot prevent it, because the iterator's
-            // first next() is evaluated before the race.
-            if (abortController.signal.aborted) {
-              throw new Error(
-                "Execution stopped: cancelled while the graph was building",
-              );
-            }
-          } catch (error) {
-            // The build deadline is the execution deadline, so a breach is
-            // reported as a timeout rather than falling through to the generic
-            // error path as a 500. Classify against the controller as well as
-            // the error: a builder that honors ctx.signal reports the deadline
-            // as an ordinary abort, and the deadline is what aborted the
-            // controller. A drain is a cancellation, not a breach, so it keeps
-            // the existing cancelled handling in the outer catch.
-            const drained =
-              abortController.signal.aborted &&
-              abortController.signal.reason === DRAIN_ABORT_REASON;
-            if (
-              !drained &&
-              (error instanceof TimeoutError || abortController.signal.aborted)
-            ) {
-              await this.reportDeadlineBreach(request, stageCallback);
-            }
-            throw error;
           }
 
           agent = getTracer("runner-shared.aer").startActiveSpan(
@@ -1590,25 +1468,9 @@ export class AERServer extends BaseServer {
           // finally below. Nothing is registered otherwise, so the legacy path
           // is untouched.
           if (request.stream_journal_enabled || request.durable_ack_enabled) {
-            // The poster and the settlement waits observe a drain/Stop
-            // promptly, but a whole-turn timeout is not a cancellation — the
-            // sender's own budget bounds it — so accepted chunks can still use
-            // the bounded error drain. Production (a producer blocked on the
-            // queue cap) observes any abort so the timeout owner can run.
-            const senderAbort = new AbortController();
-            abortController.signal.addEventListener(
-              "abort",
-              () => {
-                if (abortController.signal.reason === DRAIN_ABORT_REASON) {
-                  senderAbort.abort(abortController.signal.reason);
-                }
-              },
-              { once: true },
-            );
             this.startDurableChunkSender(
               request,
               ownerUrlFailure,
-              senderAbort.signal,
               abortController.signal,
             );
           }
@@ -1664,17 +1526,14 @@ export class AERServer extends BaseServer {
                     }
                   });
           } catch (err) {
-            // The controller fires for the execution-timeout setTimeout and
-            // for a drain. A drain is a cancellation, not a deadline breach —
-            // report it truthfully instead of claiming a phantom timeout.
-            if (abortController.signal.aborted) {
-              if (abortController.signal.reason === DRAIN_ABORT_REASON) {
-                throw new Error(
-                  "Execution stopped: drained after the execution was cancelled",
-                  { cause: err },
-                );
-              }
-              await this.reportDeadlineBreach(request, stageCallback);
+            if (
+              abortController.signal.aborted &&
+              abortController.signal.reason === DRAIN_ABORT_REASON
+            ) {
+              throw new Error(
+                "Execution stopped: drained after the execution was cancelled",
+                { cause: err },
+              );
             }
             throw err;
           }
@@ -1756,25 +1615,7 @@ export class AERServer extends BaseServer {
             );
             if (suspendSender !== undefined && !suspendSender.journalMode) {
               try {
-                // Same original-deadline bound as completion settlement.
-                await suspendSender.settle(
-                  Math.max(0, executionDeadlineMs - performance.now()),
-                );
-                // Same original-deadline bound as completion settlement.
-                if (
-                  performance.now() >=
-                  executionDeadlineMs - SETTLEMENT_DEADLINE_TOLERANCE_MS
-                ) {
-                  await this.failIncompleteDurableTurn(
-                    request,
-                    stageCallback,
-                    new DurableAckError(
-                      `durable chunk acknowledgement incomplete for execution ` +
-                        `${request.execution_id}: settlement exceeded the ` +
-                        `execution deadline`,
-                    ),
-                  );
-                }
+                await suspendSender.settle();
               } catch (ackErr) {
                 if (
                   abortController.signal.aborted &&
@@ -1835,36 +1676,8 @@ export class AERServer extends BaseServer {
           const doneSender = this.durableAckSenders.get(request.execution_id);
           if (doneSender !== undefined && !doneSender.journalMode) {
             try {
-              // Successful settlement uses the execution's original absolute
-              // deadline: an already timed-out turn must not be presented as
-              // completed.
-              await doneSender.settle(
-                Math.max(0, executionDeadlineMs - performance.now()),
-              );
-              // A successful settle must still be inside the execution's
-              // original deadline: the settle's own wait can be woken by a
-              // late acknowledgement after the deadline passed, and an
-              // already timed-out turn must never be presented as completed.
-              if (
-                performance.now() >=
-                executionDeadlineMs - SETTLEMENT_DEADLINE_TOLERANCE_MS
-              ) {
-                await this.failIncompleteDurableTurn(
-                  request,
-                  stageCallback,
-                  new DurableAckError(
-                    `durable chunk acknowledgement incomplete for execution ` +
-                      `${request.execution_id}: settlement exceeded the ` +
-                      `execution deadline`,
-                  ),
-                );
-              }
+              await doneSender.settle();
             } catch (ackErr) {
-              // A drain/Stop during settlement keeps its own cancellation
-              // owner; anything else — including the settlement running out
-              // of the execution's original budget with chunks still
-              // unacknowledged — is the incomplete-turn failure, which keeps
-              // its durable_ack_incomplete discriminator.
               if (
                 abortController.signal.aborted &&
                 abortController.signal.reason === DRAIN_ABORT_REASON
@@ -1917,10 +1730,6 @@ export class AERServer extends BaseServer {
             statusCode?: number;
             alreadyReported?: boolean;
           };
-          // A path that already emitted its terminal ERROR callback (e.g. the
-          // execution-timeout branch) re-raises without reporting again, so OE
-          // sees exactly one terminal callback. Mirrors Python's
-          // `except HTTPException: raise`.
           if (httpError.alreadyReported) {
             throw httpError;
           }
@@ -2140,7 +1949,6 @@ export class AERServer extends BaseServer {
           // that calls requestSessionFinish() after this point gets
           // "unavailable" instead of a release promise nothing will act on.
           closeSessionFinish();
-          clearTimeout(timeoutHandle);
           this.chunkSeq.delete(request.execution_id);
           // The settlement paths have already drained or failed the turn, so
           // anything still queued here can no longer be presented; stop the
@@ -2316,7 +2124,6 @@ export class AERServer extends BaseServer {
     request: ExecuteRequest,
     ownerUrlFailure: OwnerUrlFailureState,
     cancellationSignal: AbortSignal,
-    productionSignal: AbortSignal,
   ): void {
     const executionId = request.execution_id;
     this.durableAckSenders.set(
@@ -2324,9 +2131,7 @@ export class AERServer extends BaseServer {
       new DurableChunkSender({
         executionId,
         chunkUrl: `${request.platform_api_url}/stream/chunk`,
-        deadlineMs: performance.now() + DURABLE_ACK_TURN_BUDGET_MS,
         cancellationSignal,
-        productionSignal,
         journalMode: request.stream_journal_enabled,
         ownerUrlGetter: () => {
           const ownerCallbacks = getOwnerCallbackUrls(this);
@@ -2635,7 +2440,7 @@ export class AERServer extends BaseServer {
       // Hint to the underlying generator that we are done so it can run its
       // own cleanup (e.g. close streams). Fire-and-forget: awaiting
       // `iter.return()` would block on the generator's current pending
-      // `await`, which defeats the abort race we just performed. On a timeout
+      // `await`, which defeats the abort race we just performed. On a drain
       // the execution signal also aborts the in-flight OE/LLM fetch (see the
       // execution-context `signal`), so that pending `await` rejects promptly
       // and the generator unwinds rather than running on; the return is then

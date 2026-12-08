@@ -1,6 +1,8 @@
 /** Mirrors sdk-core/tests/clients/test_memory.py. Mocks global fetch. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
+import { ReplacementDecisionSchema } from "../../src/api/v1/memory.js";
 import { MemoryClient } from "../../src/clients/memory.js";
 
 type FetchMock = ReturnType<typeof vi.fn>;
@@ -85,6 +87,59 @@ describe("MemoryClient init", () => {
           url.startsWith("http://localhost:8081/api/v1/memory/stm/turns"),
         ).toBe(true);
       });
+  });
+});
+
+describe("writeTurn occurredAt", () => {
+  const turn = {
+    sessionId: "s1",
+    role: "user",
+    orgId: "o",
+    userId: "u",
+    projectId: "p",
+  };
+
+  it("sends the time as a UTC string", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        id: "t1",
+        session_id: "s1",
+        turn_seq: 1,
+        acknowledged: true,
+      }),
+    );
+    await new MemoryClient("http://localhost:8081").writeTurn({
+      ...turn,
+      occurredAt: new Date("2024-03-01T10:30:00+01:00"),
+    });
+    expect(getCallBody(fetchMock.mock.calls[0]).occurred_at).toBe(
+      "2024-03-01T09:30:00.000Z",
+    );
+  });
+
+  it("omits the field when no time is given", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        id: "t1",
+        session_id: "s1",
+        turn_seq: 1,
+        acknowledged: true,
+      }),
+    );
+    await new MemoryClient("http://localhost:8081").writeTurn(turn);
+    expect(getCallBody(fetchMock.mock.calls[0])).not.toHaveProperty(
+      "occurred_at",
+    );
+  });
+
+  it("rejects an invalid Date before sending", async () => {
+    await expect(
+      new MemoryClient("http://localhost:8081").writeTurn({
+        ...turn,
+        occurredAt: new Date("not a date"),
+      }),
+    ).rejects.toThrow("occurredAt must be a valid Date");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -261,6 +316,14 @@ describe("SemanticMemory", () => {
   );
 
   it("getSemanticHistory preserves version metadata and continuation filters", async () => {
+    const decision = {
+      method: "recency",
+      action: "UPDATE",
+      reason: "newer_source",
+      changed_at: "2026-10-17T12:00:00Z",
+      previous_version_id: "old",
+      version_id: "latest",
+    };
     const page = {
       entries: [
         {
@@ -270,10 +333,12 @@ describe("SemanticMemory", () => {
           is_latest: false,
           previous_version_id: "earlier",
           content: "prior fact",
+          consolidation_decision: null,
         },
       ],
       count: 1,
       next_cursor: "next",
+      replacement_decision: decision,
     };
     fetchMock.mockResolvedValueOnce(mockJsonResponse(page));
     const client = new MemoryClient("http://localhost:8081");
@@ -299,6 +364,77 @@ describe("SemanticMemory", () => {
       cursor: "opaque+cursor=",
     });
     expect(result).toEqual(page);
+  });
+
+  it("ReplacementDecisionSchema and history methods reject malformed decision fields", async () => {
+    const validDecision = {
+      method: "recency",
+      action: "UPDATE",
+      reason: "newer_source",
+      changed_at: "2026-10-17T12:00:00Z",
+      previous_version_id: "old",
+      version_id: "latest",
+    };
+    expect(ReplacementDecisionSchema.parse(validDecision)).toEqual(
+      validDecision,
+    );
+    expect(
+      ReplacementDecisionSchema.safeParse({
+        ...validDecision,
+        changed_at: 1760702400,
+      }).success,
+    ).toBe(false);
+    const { changed_at: _omitted, ...withoutChangedAt } = validDecision;
+    expect(ReplacementDecisionSchema.safeParse(withoutChangedAt).success).toBe(
+      false,
+    );
+
+    const malformedDecision = { ...validDecision, changed_at: 1760702400 };
+    const client = new MemoryClient("http://localhost:8081");
+    for (const method of [
+      "getSemanticHistory",
+      "getProceduralHistory",
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(
+        mockJsonResponse({
+          entries: [],
+          count: 0,
+          next_cursor: null,
+          replacement_decision: malformedDecision,
+        }),
+      );
+      await expect(
+        client[method]({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId: "latest",
+        }),
+      ).rejects.toThrow(ZodError);
+
+      fetchMock.mockResolvedValueOnce(
+        mockJsonResponse({
+          entries: [
+            {
+              id: "old",
+              memory_lineage_id: "lineage",
+              version: 1,
+              is_latest: false,
+              consolidation_decision: malformedDecision,
+            },
+          ],
+          count: 1,
+          next_cursor: null,
+          replacement_decision: null,
+        }),
+      );
+      await expect(
+        client[method]({
+          orgId: "org1",
+          projectId: "proj1",
+          memoryId: "latest",
+        }),
+      ).rejects.toThrow(ZodError);
+    }
   });
 
   it("getSemanticHistory returns null for an inaccessible reference", async () => {
@@ -360,6 +496,14 @@ describe("SemanticMemory", () => {
     },
   );
   it("getProceduralHistory preserves version metadata and continuation filters", async () => {
+    const decision = {
+      method: "recency",
+      action: "UPDATE",
+      reason: "newer_source",
+      changed_at: "2026-10-17T12:00:00Z",
+      previous_version_id: "old",
+      version_id: "latest",
+    };
     const page = {
       entries: [
         {
@@ -369,10 +513,12 @@ describe("SemanticMemory", () => {
           is_latest: false,
           previous_version_id: "earlier",
           content: "prior fact",
+          consolidation_decision: null,
         },
       ],
       count: 1,
       next_cursor: "next",
+      replacement_decision: decision,
     };
     fetchMock.mockResolvedValueOnce(mockJsonResponse(page));
     const client = new MemoryClient("http://localhost:8081");
@@ -1924,3 +2070,101 @@ describe("procedural history search", () => {
     },
   );
 });
+
+describe.each([
+  ["semantic", "withdrawSemantic"],
+  ["procedural", "withdrawProcedural"],
+] as const)("%s withdrawal", (kind, method) => {
+  it("preserves identity and retirement metadata with scoped POST", async () => {
+    const result = {
+      _id: "retired",
+      memory_lineage_id: "lineage",
+      version: 3,
+      is_latest: false,
+      lineage_status: "withdrawn",
+      withdrawn_at: "2026-01-01T00:00:00Z",
+      previous_version_id: "prior",
+    };
+    fetchMock.mockResolvedValueOnce(mockJsonResponse(result));
+    const client = new MemoryClient("https://memory.test");
+    expect(
+      await client[method]({
+        orgId: "org",
+        projectId: "project",
+        memoryId: "latest?foreign",
+        ifUserId: "owner",
+        ifVisibility: "shared",
+      }),
+    ).toEqual(result);
+    const url = new URL(getCallUrl(fetchMock.mock.calls[0]));
+    expect(url.pathname).toBe(
+      `/api/v1/memory/${kind}/latest%3Fforeign/withdraw`,
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      org_id: "org",
+      project_id: "project",
+      user_id: "owner",
+      if_user_id: "owner",
+      if_visibility: "shared",
+    });
+    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    expect(getCallBody(fetchMock.mock.calls[0])).toEqual({
+      org_id: "org",
+      project_id: "project",
+      user_id: "owner",
+      visibility: "shared",
+    });
+  });
+  it.each([403, 404, 409, 422])(
+    "preserves failure status %s",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(
+        mockJsonResponse({ detail: "rejected" }, status),
+      );
+      const client = new MemoryClient("https://memory.test");
+      await expect(
+        client[method]({
+          orgId: "org",
+          projectId: "project",
+          memoryId: "latest",
+        }),
+      ).rejects.toMatchObject({ status });
+    },
+  );
+  it.each([".", ".."])(
+    "rejects dot segment %s before fetching",
+    async (memoryId) => {
+      const client = new MemoryClient("https://memory.test");
+      await expect(
+        client[method]({ orgId: "org", projectId: "project", memoryId }),
+      ).rejects.toThrow("Invalid memory id");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe.each(["getSemanticHistory", "getProceduralHistory"] as const)(
+  "%s terminal history",
+  (method) => {
+    it("preserves the withdrawal state of the authorized terminal reference", async () => {
+      const page = {
+        entries: [],
+        count: 0,
+        next_cursor: null,
+        withdrawal: {
+          lineage_status: "withdrawn",
+          withdrawn_at: "2026-01-01T00:00:00Z",
+        },
+      };
+      fetchMock.mockResolvedValueOnce(mockJsonResponse(page));
+      const client = new MemoryClient("https://memory.test");
+      expect(
+        await client[method]({
+          orgId: "org",
+          projectId: "project",
+          memoryId: "terminal",
+        }),
+      ).toEqual(page);
+    });
+  },
+);

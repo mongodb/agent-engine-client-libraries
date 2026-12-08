@@ -29,7 +29,6 @@ import {
   decodeJournalRecords,
   journalFileName,
 } from "../../src/server/stream_journal.js";
-import { TimeoutError } from "../../src/timeout.js";
 import {
   DONE,
   DURABLE_ACK_INCOMPLETE_ERROR_CODE,
@@ -770,35 +769,6 @@ describe("AER journal-mode chunk delivery", () => {
     expect(response.status).toBe("suspended");
     expect(callbacks(server)[0]?.["status"]).toBe("SUSPENDED");
   });
-
-  test("a completion past the deadline is not gated", async () => {
-    // In journal mode settlement does not wait for the drain, so a turn that
-    // finishes at (or past) its original deadline is still completed, not
-    // failed as incomplete.
-    const server = makeServer();
-    scriptFetch([], 200);
-    const realNow = performance.now.bind(performance);
-    let jumped = false;
-    vi.spyOn(performance, "now").mockImplementation(() =>
-      jumped ? realNow() + 3_600_000 : realNow(),
-    );
-
-    server.executeViaAgentStream = async (...args: unknown[]) => {
-      const oeUrl = args[3] as string;
-      const executionId = args[4] as string;
-      await sendChunk(server, oeUrl, executionId, "late");
-      // The turn ran past its deadline before it settled.
-      jumped = true;
-      return { content: "late", messages: [] };
-    };
-
-    const response = await server.doHandleExecute(
-      executeRequest("exec-late", false, true),
-    );
-
-    expect(response.status).toBe("completed");
-    expect(callbacks(server).map((c) => c["status"])).toEqual(["COMPLETED"]);
-  });
 });
 
 describe("AER stream journal dispatch", () => {
@@ -946,55 +916,6 @@ describe("AER stream journal dispatch", () => {
         generation,
       ]);
       expect(records.end).toMatchObject({ reason: "suspended" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("AER stream journal preparation failures", () => {
-  test("a graph-build timeout journals its stamped error and closes once", async () => {
-    // Preparation can emit the terminal ERROR before execution starts. The
-    // journal is opened before it, so that frame is recorded and the generation
-    // is still indexed and closed for a follower.
-    const dir = mkdtempSync(join(tmpdir(), "aer-journal-prep-"));
-    const server = makeServer();
-    const generation = 6;
-    (
-      server as unknown as { _streamJournal?: StreamJournalManager }
-    )._streamJournal = new StreamJournalManager({ dir });
-    const recorder = scriptFetch([], 200);
-    server.runtime = {
-      ...server.runtime,
-      buildGraph: vi.fn(async () => {
-        throw new TimeoutError("build deadline");
-      }),
-    } as typeof server.runtime;
-
-    try {
-      const error = (await server
-        .doHandleExecute({
-          ...executeRequest("exec-journal-build-timeout", false, true),
-          stream_generation: generation,
-        } as ExecuteRequest)
-        .catch((e: unknown) => e)) as Error & { statusCode?: number };
-
-      expect(error.statusCode).toBe(504);
-      // Exactly one terminal ERROR frame was sent to the engine.
-      expect(
-        recorder.bodies.filter((body) => body.chunk_type === "error"),
-      ).toHaveLength(1);
-      const records = decodeJournalRecords(
-        readFileSync(
-          join(dir, journalFileName("exec-journal-build-timeout", generation)),
-        ),
-        0,
-      );
-      expect(records.entries.map((entry) => entry.chunk["chunk_type"])).toEqual(
-        ["error"],
-      );
-      expect(records.entries[0]?.generation).toBe(generation);
-      expect(records.end).toMatchObject({ reason: "error" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

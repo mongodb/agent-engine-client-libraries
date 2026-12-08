@@ -633,9 +633,6 @@ async function requestOeApprovalRaw(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      // Combine the per-call read deadline with the execution-wide abort signal
-      // so an AER execution timeout cancels this in-flight OE call (Python gets
-      // this from asyncio.wait_for cancelling the inner coroutine).
       signal: withExecutionSignal(AbortSignal.timeout(deadlineMs)),
       ...tlsOptions,
     });
@@ -1602,6 +1599,10 @@ export class SecureToolWrapper {
         activityOrdinal,
       ),
       semanticInput: { value },
+      // Asking for consent has no outside effect, so a replacement attempt
+      // may pause on it again when the runner was lost before the wait was
+      // recorded. Without this, OE settles the wait as an unknown failure.
+      onUnknownOutcome: "rerun",
     });
     const position = command.position;
     if (position === undefined) {

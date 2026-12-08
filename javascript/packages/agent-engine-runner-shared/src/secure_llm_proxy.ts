@@ -1293,9 +1293,6 @@ export class SecureLLMProxy {
 
       resetIdle(); // starts counting before fetch — covers connect phase
 
-      // Combine the idle-timeout signal with the execution-wide abort signal so
-      // an AER execution timeout cancels the in-flight SSE stream (not just the
-      // idle window). Mirrors Python's wait_for cancelling the inner coroutine.
       const streamSignal = withExecutionSignal(idleController.signal);
 
       try {

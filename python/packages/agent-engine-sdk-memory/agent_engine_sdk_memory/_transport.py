@@ -215,9 +215,16 @@ class _HttpTransport:
         raise MemoryConnectionError("retry loop exhausted", status=None)
 
     def _post(
-        self, path: str, body: dict[str, Any], *, retry: bool = True
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        retry: bool = True,
+        params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        resp = self._request_with_retry("POST", path, retry=retry, json=body)
+        resp = self._request_with_retry(
+            "POST", path, retry=retry, json=body, params=params
+        )
         raise_for_status(resp)
         return resp
 

@@ -7,8 +7,18 @@ Shared by the two HTTP CRUD clients (``MemoryClient`` and
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
+
+
+def utc_iso(moment: datetime | None) -> str | None:
+    """``moment`` as an RFC 3339 UTC string; a naive datetime is taken as UTC."""
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def custom_save_body(

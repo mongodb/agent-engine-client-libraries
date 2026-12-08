@@ -734,10 +734,10 @@ export interface RequestContext {
    */
   metadata?: Record<string, JsonValue> | null;
   /**
-   * Cancellation signal for execution timeout or forced abort. The runtime
+   * Cancellation signal for a drained or forced-abort execution. The runtime
    * (and any agent implementation that honours it) should unwind pending
    * awaits and stop emitting events when this signal fires. Python relies on
-   * `asyncio.wait_for` for the same semantics; JS has no implicit
+   * task cancellation for the same semantics; JS has no implicit
    * cancellation, so the signal must be plumbed explicitly.
    */
   signal?: AbortSignal;

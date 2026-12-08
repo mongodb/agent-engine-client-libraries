@@ -46,7 +46,11 @@ from agent_engine_sdk_memory.models import (
 )
 from agent_engine_sdk_memory.protocol import MemoryRequestContext
 
-from agent_engine_runner_shared.context import get_current_session_id, get_current_user_id
+from agent_engine_runner_shared.context import (
+    get_current_session_id,
+    get_current_user_id,
+    set_current_run_metadata,
+)
 
 if TYPE_CHECKING:
     from agent_engine_runner_shared.runtime import TenantRuntime
@@ -173,6 +177,14 @@ class AppBoundRuntime:
             session_id=get_current_session_id(),
         )
 
+    def set_run_metadata(self, metadata: dict[str, Any]) -> None:
+        """Stamp ``metadata`` on every turn the runner records for this run."""
+        if not set_current_run_metadata(metadata):
+            raise MemoryNotSupportedError(
+                "set_run_metadata is available only inside an agent run; pass "
+                "metadata= to record_turn instead"
+            )
+
     def record_turn(
         self,
         *,
@@ -188,6 +200,7 @@ class AppBoundRuntime:
         model_name: str | None = None,
         metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        occurred_at: str | None = None,
     ) -> WriteTurnResult:
         # write_turn_async carries (message, result_messages, include_user_turn,
         # metadata). It cannot represent per-turn tool-call/model
@@ -222,6 +235,9 @@ class AppBoundRuntime:
         # parity but not forwarded — TenantRuntime has no parameter for it.
         resolved_user_id = user_id or get_current_user_id()
         resolved_session_id = session_id or get_current_session_id()
+        # The facade hands over an RFC 3339 string. The writer's memory client
+        # takes a datetime and formats it again on the wire.
+        occurred = datetime.fromisoformat(occurred_at) if occurred_at is not None else None
         will_queue = (
             self._runtime.memory_writer is not None
             and bool(resolved_user_id)
@@ -239,6 +255,7 @@ class AppBoundRuntime:
                     include_user_turn=True,
                     metadata=metadata,
                     idempotency_key=idempotency_key,
+                    occurred_at=occurred,
                 )
             else:
                 # extract_turn_messages expects Message-like attrs: role, content,
@@ -256,6 +273,7 @@ class AppBoundRuntime:
                     include_user_turn=False,
                     metadata=metadata,
                     idempotency_key=idempotency_key,
+                    occurred_at=occurred,
                 )
 
         return WriteTurnResult(
@@ -479,6 +497,32 @@ class AppBoundCrudClient:
             label=label,
             user_id=user_id,
             visibility=visibility,
+        )
+
+    def withdraw_semantic(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        return self._runtime.withdraw_semantic(
+            memory_id=memory_id,
+            if_user_id=if_user_id,
+            if_visibility=if_visibility,
+        )
+
+    def withdraw_procedural(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]:
+        return self._runtime.withdraw_procedural(
+            memory_id=memory_id,
+            if_user_id=if_user_id,
+            if_visibility=if_visibility,
         )
 
     def get_semantic_history(

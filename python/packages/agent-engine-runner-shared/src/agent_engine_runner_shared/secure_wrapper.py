@@ -1575,6 +1575,11 @@ class SecureToolWrapper:
             activity_ordinal=1,
             operation_path=path,
             semantic_input={"value": value},
+            # Asking for consent has no outside effect, so a replacement
+            # attempt may pause on it again when the runner was lost before
+            # the wait was recorded. Without this, OE settles the wait as an
+            # unknown failure and the run fails.
+            on_unknown_outcome="rerun",
         )
         started = self.workflow.start_activity(command)
         record_observed_activity(command.position)

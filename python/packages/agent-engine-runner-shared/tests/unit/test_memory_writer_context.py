@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
+
+import pytest
+from agent_engine_sdk_memory.errors import MemoryAPIError
 
 from agent_engine_runner_shared.context import (
     clear_execution_context,
@@ -224,6 +229,83 @@ def test_write_turn_async_forwards_idempotency_key():
     assert captured[0]["idempotency_key"] == "turn-42"
 
 
+def test_write_turn_sync_stamps_occurred_at_on_every_turn():
+    """One call can write several turns; each carries the same conversation time."""
+    captured: list[dict] = []
+
+    def capturing_write_turn(*args, **kwargs):
+        captured.append(kwargs)
+
+    mock_engine = MagicMock()
+    mock_engine.write_turn = capturing_write_turn
+    occurred_at = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+
+    writer = MemoryWriter(memory_engine=mock_engine, max_workers=1)
+    writer.write_turn_sync(
+        message="hello",
+        result_messages=[MagicMock(role="assistant", content="hi", tool_calls=None)],
+        session_id="s1",
+        org_id="org1",
+        user_id="u1",
+        project_id="proj1",
+        occurred_at=occurred_at,
+    )
+
+    assert len(captured) == 2
+    assert all(kw["occurred_at"] == occurred_at for kw in captured)
+
+
+def test_write_turn_sync_omits_occurred_at_when_absent():
+    """A turn with no stated time sends no occurred_at, so the server uses the write time."""
+    captured: list[dict] = []
+
+    def capturing_write_turn(*args, **kwargs):
+        captured.append(kwargs)
+
+    mock_engine = MagicMock()
+    mock_engine.write_turn = capturing_write_turn
+
+    writer = MemoryWriter(memory_engine=mock_engine, max_workers=1)
+    writer.write_turn_sync(
+        message="hello",
+        result_messages=[MagicMock(role="user", content="hello", tool_calls=None)],
+        session_id="s1",
+        org_id="org1",
+        user_id="u1",
+        project_id="proj1",
+    )
+
+    assert len(captured) == 1
+    assert "occurred_at" not in captured[0]
+
+
+def test_write_turn_async_forwards_occurred_at():
+    """The background write carries the conversation time through the thread pool."""
+    captured: list[dict] = []
+
+    def capturing_write_turn(*args, **kwargs):
+        captured.append(kwargs)
+
+    mock_engine = MagicMock()
+    mock_engine.write_turn = capturing_write_turn
+    occurred_at = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+
+    writer = MemoryWriter(memory_engine=mock_engine, max_workers=1)
+    writer.write_turn_async(
+        message="hello",
+        result_messages=[MagicMock(role="user", content="hello", tool_calls=None)],
+        session_id="s1",
+        org_id="org1",
+        user_id="u1",
+        project_id="proj1",
+        occurred_at=occurred_at,
+    )
+    writer.shutdown(wait=True)
+
+    assert len(captured) == 1
+    assert captured[0]["occurred_at"] == occurred_at
+
+
 def test_native_write_preserves_valid_turns_before_malformed_tail():
     """A malformed later native turn must not roll back earlier writes."""
     captured: list[dict] = []
@@ -247,3 +329,66 @@ def test_native_write_preserves_valid_turns_before_malformed_tail():
         ("user", "hello"),
         ("assistant", "hi"),
     ]
+
+
+def _write_failing_turn(error: Exception, metadata: dict | None) -> None:
+    engine = MagicMock()
+    engine.write_turn.side_effect = error
+    MemoryWriter(memory_engine=engine, max_workers=1).write_turn_sync(
+        message="hello",
+        result_messages=[MagicMock(role="user", content="hello", tool_calls=None)],
+        session_id="session-1",
+        org_id="org1",
+        user_id="u1",
+        project_id="proj1",
+        metadata=metadata,
+    )
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_refused_turn_with_metadata_is_logged_as_error_naming_the_session(
+    status: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    error = MemoryAPIError(
+        "secret detail", status=status, code="METADATA_TYPE_MISMATCH", response_text="tier=gold"
+    )
+
+    with caplog.at_level(logging.WARNING):
+        _write_failing_turn(error, {"tier": "gold"})
+
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert "session-1" in record.getMessage()
+    assert f"HTTP {status}" in record.getMessage()
+    assert "METADATA_TYPE_MISMATCH" in record.getMessage()
+    assert "tier=gold" not in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("error", "metadata"),
+    [
+        (MemoryAPIError("unavailable", status=503), {"tier": "gold"}),
+        (MemoryAPIError("bad request", status=400, code="METADATA_TYPE_MISMATCH"), None),
+        (MemoryAPIError("rejected", status=422, code="CONTENT_REJECTED"), {"tier": "gold"}),
+        (MemoryAPIError("bad request", status=400), {"tier": "gold"}),
+        (ConnectionError("reset"), {"tier": "gold"}),
+    ],
+    ids=[
+        "outage-with-metadata",
+        "metadata-refusal-without-metadata",
+        "unrelated-refusal-with-metadata",
+        "uncoded-refusal-with-metadata",
+        "transport-error",
+    ],
+)
+def test_other_failed_turn_writes_stay_warnings(
+    error: Exception,
+    metadata: dict | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        _write_failing_turn(error, metadata)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING

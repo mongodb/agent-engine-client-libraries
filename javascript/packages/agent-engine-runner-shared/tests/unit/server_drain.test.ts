@@ -23,6 +23,7 @@ import {
   type DrainRequest,
 } from "../../src/server/drain.js";
 import { ToolServer } from "../../src/server/tool.js";
+import { SecureLLMProxy, requestOeApproval } from "../../src/index.js";
 import { AERServer } from "../../src/server/aer.js";
 import { RuntimeAgentConfig } from "../../src/agent_config.js";
 import type { ITenantRuntime } from "../../src/server/base.js";
@@ -475,6 +476,66 @@ describe("ToolServer drain wiring", () => {
     }
   });
 
+  test("an in-flight LLM call is aborted by the drain, which then completes", async () => {
+    const server = new ToolServer(fakeRuntime({}));
+    const events: string[] = [];
+    // Stub only the provider seam so the real doHandleInvokeLlm and
+    // streamLlmChunks run: the abort reaches the provider only if they
+    // forward the drain signal in the stream kwargs.
+    (
+      server as unknown as {
+        resolveLlmForRequest: () => Promise<unknown>;
+      }
+    ).resolveLlmForRequest = async () => ({
+      stream: (_messages: unknown, kwargs: { signal?: AbortSignal }) =>
+        (async function* () {
+          await new Promise<void>((_resolve, reject) => {
+            kwargs.signal?.addEventListener(
+              "abort",
+              () => {
+                events.push("provider call aborted");
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          });
+          yield undefined as never;
+        })(),
+    });
+    const app = server.createApp();
+    try {
+      await app.ready();
+
+      const call = app
+        .inject({
+          method: "POST",
+          url: "/invoke_llm",
+          payload: {
+            execution_id: "exec-1",
+            arguments: {
+              model: "gpt-4o",
+              messages: [{ role: "user", content: "hi" }],
+            },
+          },
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+      await waitForActiveWork(server.drainRegistry, "exec-1");
+
+      expect(server.drainRegistry.apply(makeRequest()).status).toBe(202);
+      await call;
+
+      expect(events).toEqual(["provider call aborted"]);
+      expect(
+        (await settled(server.drainRegistry, makeRequest())).body.outcome,
+      ).toBe("completed");
+    } finally {
+      await app.close();
+    }
+  });
+
   test("a signal-ignoring LLM stream times the drain out instead of reporting completed", async () => {
     // The generator parks on a promise the abort cannot settle: force-close
     // destroys the socket promptly, but the drain registration must survive
@@ -778,6 +839,71 @@ describe("AERServer drain wiring", () => {
     expect(hook).toHaveBeenCalledOnce();
     expect(reportCallback).not.toHaveBeenCalled();
   });
+
+  test.each([
+    [
+      "tool approval request",
+      () =>
+        requestOeApproval({
+          oeUrl: "http://oe.test",
+          executionId: "exec-1",
+          toolName: "demo_tool",
+          arguments: {},
+          step: 1,
+        }),
+    ],
+    [
+      "LLM invoke request",
+      () =>
+        new SecureLLMProxy({
+          oeUrl: "http://oe.test",
+          executionId: "exec-1",
+          llmId: "primary",
+          modelName: "gpt-4o",
+        }).invoke([{ role: "user", content: "hi" }], 1),
+    ],
+  ])(
+    "an execution-cancelled drain aborts the outbound request of an in-flight %s and still commits the turn",
+    async (_kind, startCall) => {
+      // Proves the execution signal reaches the outbound fetch and that the
+      // turn is committed after the abort. It cannot prove the commit waited
+      // for the call to unwind: the runner races the call against the abort
+      // and abandons it.
+      const events: string[] = [];
+      const hook = vi.fn().mockImplementation(async () => {
+        events.push("commit");
+        return true;
+      });
+      const agent = {
+        commitCancelledTurn: hook,
+        execute: () =>
+          (async function* () {
+            vi.stubGlobal(
+              "fetch",
+              vi.fn((_url: string, init: RequestInit) => {
+                return new Promise<Response>((_resolve, reject) => {
+                  init.signal?.addEventListener(
+                    "abort",
+                    () => {
+                      events.push("outbound request aborted");
+                      reject(new Error("aborted"));
+                    },
+                    { once: true },
+                  );
+                });
+              }),
+            );
+            await startCall();
+            yield; // unreachable by construction
+          })(),
+      };
+
+      await runAerDrain(agent, "execution_cancelled");
+
+      expect(events).toContain("outbound request aborted");
+      expect(events.filter((e) => e === "commit")).toHaveLength(1);
+    },
+  );
 
   const durableExecuteIdentity: Record<string, unknown> = {
     org_id: "org-1",

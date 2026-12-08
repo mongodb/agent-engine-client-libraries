@@ -158,7 +158,7 @@ export type GraphContinuation = Command | typeof CONTINUE_FROM_CHECKPOINT;
 export abstract class ExecutionSession {
   abstract readonly resumed: boolean;
   readonly threadId: string;
-  protected readonly graph: CompiledStateGraph<unknown, unknown>;
+  readonly graph: CompiledStateGraph<unknown, unknown>;
   protected readonly ctx: RequestContext;
   protected readonly input: AgentInput;
   protected readonly callbacks: readonly unknown[];
@@ -369,6 +369,7 @@ export class NativeSession extends ExecutionSession {
     response: string,
     messages: readonly unknown[],
   ): Promise<AgentOutput | null> {
+    if (this.graph.checkpointer === false) return null;
     const graph = this.graph as unknown as {
       getState(config: RunnableConfig): Promise<NativeStateSnapshot>;
     };
@@ -392,6 +393,9 @@ export class NativeSession extends ExecutionSession {
     messages: readonly BaseMessage[],
   ): Promise<StreamEvent | null> {
     if (captured.length === 0) return null;
+    if (this.graph.checkpointer === false) {
+      throw new Error("cannot suspend a stateless native session");
+    }
     const interrupts = interruptSnapshot(captured);
     const checkpointId = await this.getCheckpointId();
     return streamHitlSuspendEvent({

@@ -169,9 +169,8 @@ async def test_cancelled_history_reports_before_scope_release_only_on_explicit_d
     server._send_callback_body.assert_not_awaited()
 
 
-@pytest.mark.parametrize("timed_out", [False, True])
-async def test_late_cancel_drain_cannot_retain_completed_or_timed_out_history(
-    monkeypatch: pytest.MonkeyPatch, timed_out: bool
+async def test_late_cancel_drain_cannot_retain_completed_history(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import time
 
@@ -204,18 +203,10 @@ async def test_late_cancel_drain_cannot_retain_completed_or_timed_out_history(
         )
 
     async def stream(*args: Any) -> Any:
-        if timed_out:
-            raise asyncio.TimeoutError()
         late_drain()
         return StreamingResult(content="done", messages=[])
 
-    async def timeout_chunk(*args: Any, **kwargs: Any) -> None:
-        late_drain()
-        raise asyncio.CancelledError()
-
     server._execute_via_agent_stream = stream
-    if timed_out:
-        server._send_stream_chunk = timeout_chunk
     response = await server._handle_execute(
         ExecuteRequest(
             execution_id="execution-1",
@@ -224,7 +215,7 @@ async def test_late_cancel_drain_cannot_retain_completed_or_timed_out_history(
             platform_api_url="http://localhost",
         )
     )
-    assert response.status == ("cancelled" if timed_out else "completed")
+    assert response.status == "completed"
     server._report_cancelled_history.assert_not_awaited()
     assert released == [True]
 
@@ -356,32 +347,44 @@ async def test_execute_builds_the_graph_before_building_agent() -> None:
     assert seen["graph"] is graph
 
 
-async def test_a_stalled_async_builder_is_bounded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The builder is author I/O that runs before the whole-turn timeout, so it
-    needs its own bound: a stalled lookup must not hold /execute open."""
-    import agent_engine_runner_shared.server.aer as aer_module
+async def test_drain_cancels_a_stalled_async_builder() -> None:
+    import time
 
-    monkeypatch.setattr(aer_module, "EXECUTION_TIMEOUT", 0.05)
+    from agent_engine_runner_shared.server.drain import DrainReason, DrainRequest
 
     server = _make_server()
     server.runtime._memory_writer = None
+    build_started = asyncio.Event()
 
     async def _stall(*_args: Any, **_kwargs: Any) -> Any:
+        build_started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
 
     server.runtime.build_graph = AsyncMock(side_effect=_stall)
 
-    with pytest.raises(RuntimeError, match="did not complete within"):
-        await server._handle_execute(
+    task = asyncio.ensure_future(
+        server._handle_execute(
             ExecuteRequest(
                 execution_id="execution-1",
                 message="hi",
                 platform_api_url="http://oe:8000",
             )
         )
+    )
+    await asyncio.wait_for(build_started.wait(), timeout=5)
+    server.drain_registry.begin_work("execution-1", task)
+    server.drain_registry.apply(
+        DrainRequest(
+            request_id="drain",
+            execution_id="execution-1",
+            reason=DrainReason.EXECUTION_CANCELLED,
+            deadline_at_ms=int(time.time() * 1000) + 1000,
+        )
+    )
+    response = await asyncio.wait_for(task, timeout=5)
+
+    assert response.status == "cancelled"
 
 
 async def test_execute_cancelled_mid_run_returns_cancelled_not_500() -> None:

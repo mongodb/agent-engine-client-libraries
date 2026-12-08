@@ -61,6 +61,7 @@ class MemoryRuntime(Protocol):
         model_name: str | None = None,
         metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        occurred_at: str | None = None,
     ) -> WriteTurnResult: ...
 
     def build_context(
@@ -151,6 +152,18 @@ class AmbientIdentityRuntime(Protocol):
 
 
 @runtime_checkable
+class RunMetadataRuntime(Protocol):
+    """Optional capability: a runtime that records an agent run's turns itself.
+
+    Only the app-bound runtime writes turns on the agent's behalf, so only it
+    can stamp metadata on them. A separate Protocol for the same reason as
+    ``AmbientIdentityRuntime``.
+    """
+
+    def set_run_metadata(self, metadata: dict[str, Any]) -> None: ...
+
+
+@runtime_checkable
 class MemoryCrudClient(Protocol):
     """CRUD seam the facade's type-specific conveniences delegate to.
 
@@ -181,6 +194,22 @@ class MemoryCrudClient(Protocol):
         user_id: str | None = None,
         visibility: str | None = None,
     ) -> Any | None: ...
+
+    def withdraw_semantic(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    def withdraw_procedural(
+        self,
+        *,
+        memory_id: str,
+        if_user_id: str | None = None,
+        if_visibility: str | None = None,
+    ) -> dict[str, Any]: ...
 
     def get_semantic_history(
         self,
@@ -313,4 +342,5 @@ __all__ = [
     "MemoryCrudClient",
     "MemoryRequestContext",
     "MemoryRuntime",
+    "RunMetadataRuntime",
 ]

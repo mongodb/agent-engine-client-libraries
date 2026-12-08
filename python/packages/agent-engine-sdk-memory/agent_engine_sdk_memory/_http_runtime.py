@@ -244,6 +244,7 @@ class _HttpMemoryRuntime:
         model_name: str | None = None,
         metadata: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        occurred_at: str | None = None,
     ) -> WriteTurnResult:
         has_tool_metadata = (
             tool_calls is not None
@@ -280,6 +281,8 @@ class _HttpMemoryRuntime:
             body["metadata"] = metadata
         if idempotency_key is not None:
             body["idempotency_key"] = idempotency_key
+        if occurred_at is not None:
+            body["occurred_at"] = occurred_at
         resp = self._post(_TURNS_SUFFIX, body)
         return WriteTurnResult.model_validate(resp.json())
 

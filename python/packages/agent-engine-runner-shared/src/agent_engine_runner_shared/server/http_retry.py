@@ -158,7 +158,7 @@ async def post_json_with_retries_until(
     url: str,
     payload: Dict[str, Any],
     *,
-    deadline: float,
+    deadline: Optional[float],
     base_delay: float = DEFAULT_BASE_DELAY_S,
     max_delay: float,
     owner_url: Optional[str] = None,
@@ -186,8 +186,7 @@ async def post_json_with_retries_until(
     backoff_s = base_delay
     last_exc: Optional[BaseException] = None
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if deadline is not None and deadline - time.monotonic() <= 0:
             raise RetryBudgetExhausted(
                 f"retry budget exhausted before {url} acknowledged the payload"
             ) from last_exc
@@ -213,7 +212,8 @@ async def post_json_with_retries_until(
         backoff_s = min(backoff_s * 2, max_delay)
         # Never sleep past the deadline: the loop re-checks it on wake and
         # raises instead of overshooting the caller's budget.
-        wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
+        if deadline is not None:
+            wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
         if wait_s > 0:
             await asyncio.sleep(wait_s)
 

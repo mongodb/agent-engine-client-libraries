@@ -16,6 +16,7 @@ import {
   populateLlmRegistryFromEntrypoint,
   registerLlm,
   resetHooks,
+  setDiscoveryTimeoutMsForTest,
   snapshotLlmRegistry,
 } from "../../src/hooks.js";
 
@@ -37,7 +38,10 @@ function driftError(): Error {
 
 describe("populateLlmRegistryFromEntrypoint on a failed build", () => {
   beforeEach(() => resetHooks());
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    setDiscoveryTimeoutMsForTest(null);
+  });
 
   it("discards partial registrations for a global agent", async () => {
     const graphBuilder = {
@@ -174,7 +178,7 @@ describe("populateLlmRegistryFromEntrypoint on a failed build", () => {
   it("bounds a discovery build that never settles, keeping what it registered", async () => {
     // Discovery runs with the caller's registry lock held, so an unbounded
     // await would queue every later model request behind it.
-    vi.stubEnv("RUNNER_EXECUTION_TIMEOUT", "0.02");
+    setDiscoveryTimeoutMsForTest(20);
     const graphBuilder = {
       getAgent: vi.fn(),
       buildGraph: async () => {
@@ -196,8 +200,8 @@ describe("populateLlmRegistryFromEntrypoint on a failed build", () => {
     expect([...snapshotLlmRegistry().keys()]).toEqual(["primary"]);
   });
 
-  it("allows discovery beyond ten minutes when the runner timeout is unset", async () => {
-    vi.stubEnv("RUNNER_EXECUTION_TIMEOUT", undefined);
+  it("allows discovery beyond ten minutes even with a short stamped RUNNER_EXECUTION_TIMEOUT", async () => {
+    vi.stubEnv("RUNNER_EXECUTION_TIMEOUT", "0.02");
     const graphBuilder = {
       getAgent: vi.fn(),
       buildGraph: async () => {

@@ -3367,6 +3367,27 @@ class TestLangGraphBaseAgentOutputParser:
         return AgentInput(payload={"message": "hi"})
 
     @pytest.mark.anyio
+    async def test_stateless_interrupt_runs_stream_error_hook(
+        self, mock_graph: MagicMock, agent_input: AgentInput
+    ) -> None:
+        from langgraph.types import Interrupt
+
+        async def interrupted_stream(*_args: Any, **_kwargs: Any) -> Any:
+            yield ((), "updates", {"__interrupt__": (Interrupt(value="review"),)})
+
+        mock_graph.checkpointer = False
+        mock_graph.astream = interrupted_stream
+        agent = LangGraphBaseAgent(
+            mock_graph, output_parser=_MessagesParser, use_custom_parser=True
+        )
+        events: list[Any] = []
+        with pytest.raises(RuntimeError, match="stateless native session"):
+            async for event in agent.stream(RequestContext(), agent_input):
+                events.append(event)
+        assert events[-1].custom_event is not None
+        assert events[-1].custom_event["kind"] == "error"
+
+    @pytest.mark.anyio
     async def test_custom_events_emitted_alongside_platform_events(
         self, mock_graph: MagicMock, agent_input: AgentInput
     ) -> None:
