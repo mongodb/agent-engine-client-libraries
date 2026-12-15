@@ -15,6 +15,7 @@ import logging
 import os
 import re
 from typing import Optional
+from urllib.parse import urlparse
 
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -23,6 +24,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+from agent_engine_runner_shared.error_reporting import redact_text
 
 from .conversation import mark_recorded_by_caller
 from .exporters import (
@@ -90,6 +93,82 @@ def _build_resource_attributes(service_name: str) -> dict[str, str]:
         if value:
             attributes[resource_key] = value
     return attributes
+
+
+def _is_platform_intake(endpoint: str) -> bool:
+    """Whether *endpoint* is the platform's OTLP intake, decided by host name.
+
+    The project CA and this component's workload leaf belong to the project
+    mTLS trust domain: presenting them to any other host would hand a tenant-
+    declared collector the project's client identity and replace that
+    collector's trust store with the project CA. The platform stamps its own
+    address in ``OE_URL`` (ECP and the OE set it on every runner workload), so
+    the intake is identified by host alone — the OE's API URL and its OTLP
+    intake differ in port and path, and a URL may carry userinfo. A missing or
+    unparseable URL on either side proves no intake, and the material stays
+    home. ``urlparse`` lowercases the hostname, so the comparison is
+    case-insensitive.
+    """
+    try:
+        intake_host = urlparse(os.getenv("OE_URL", "")).hostname
+        endpoint_host = urlparse(endpoint).hostname
+    except ValueError:
+        return False
+    if not intake_host or not endpoint_host:
+        return False
+    return endpoint_host.lower() == intake_host.lower()
+
+
+def _otlp_tls_kwargs() -> dict:
+    """TLS arguments for the OTLP exporter, derived from the endpoint.
+
+    The platform intake requires a client certificate chaining to the project
+    CA, so an https endpoint on the intake host gets this component's
+    workload-identity leaf and verifies the intake's certificate against the
+    same project CA. Only the platform intake may receive that material: a
+    tenant-declared collector is outside the project trust domain, so it
+    exports with the stock exporter and the system trust store, presenting no
+    project identity. The intake fails closed: an http URL, or https with no
+    material mounted, raises — the OTLP setup fails and is logged, the
+    platform exporter keeps receiving spans, and nothing is sent to the
+    intake in plaintext or unauthenticated.
+    """
+    from agent_engine_runner_shared.tls_client import (
+        materialized_tls_paths,
+        uses_https,
+    )
+
+    endpoint = (
+        os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+        or ""
+    )
+    if not endpoint or not _is_platform_intake(endpoint):
+        return {}
+    # uses_https normalizes the scheme, so a non-canonical spelling like
+    # `HTTPS://...` cannot skip the guard.
+    if not uses_https(endpoint):
+        raise ValueError(
+            f"OTLP endpoint {redact_text(endpoint)} is http; the platform "
+            "intake requires TLS, refusing to export plaintext"
+        )
+    paths = materialized_tls_paths()
+    if paths is None:
+        # The failure is logged with its traceback to the runner log sink, so
+        # the message must not echo the endpoint's credentials. The shared
+        # redactor masks userinfo and query-string values, and fails closed
+        # to a placeholder when a malformed userinfo (an unescaped '/' in the
+        # password) would otherwise pass through unchanged.
+        raise ValueError(
+            f"OTLP endpoint {redact_text(endpoint)} is https but no TLS "
+            "material is mounted (TLS_CERT_PATH/TLS_KEY_PATH/TLS_CA_CERT_PATH "
+            "or TLS_*_PEM); refusing to export unauthenticated"
+        )
+    return {
+        "certificate_file": paths.ca,
+        "client_certificate_file": paths.cert,
+        "client_key_file": paths.key,
+    }
 
 
 def _otlp_endpoint_configured() -> bool:
@@ -195,7 +274,7 @@ def setup_tracing(service_name: str = "runner-sdk") -> None:
                     "only be set intentionally (e.g. local debugging)."
                 )
             otlp_exporter = ContentPolicyOTLPSpanExporter(
-                OTLPSpanExporter(), content_capture_mode=content_capture_mode
+                OTLPSpanExporter(**_otlp_tls_kwargs()), content_capture_mode=content_capture_mode
             )
             provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
             logger.info(f"Tracing: OTLP output enabled (content-capture={content_capture_mode})")

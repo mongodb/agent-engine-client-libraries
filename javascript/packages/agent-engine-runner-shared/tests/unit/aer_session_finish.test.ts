@@ -81,7 +81,10 @@ interface AerServerPrivates {
   }>;
   chunkSeq: Map<string, number>;
   ownerCallbackUrl: Map<string, string>;
-  pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+  pendingSessionFinish: Map<
+    string,
+    { callback: ExecutorCallbackRequest; credential: null }
+  >;
   callbackDelivery: CallbackDeliveryPrivates;
 }
 
@@ -188,7 +191,10 @@ function makeRouteServer(): AERServer {
         drain: ReturnType<typeof vi.fn>;
       } | null;
     };
-    pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+    pendingSessionFinish: Map<
+      string,
+      { callback: ExecutorCallbackRequest; credential: null }
+    >;
     callbackDelivery: CallbackDeliveryPrivates;
     handleExecute: ReturnType<typeof vi.fn>;
   };
@@ -227,11 +233,17 @@ describe("AER /execute route: post-response session finish", () => {
   test("pending finish: exactly one finish POST, ordered strictly after the response is flushed", async () => {
     const server = makeRouteServer() as unknown as AERServer & {
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     server.pendingSessionFinish.set("exec-6", {
-      execution_id: "exec-6",
-      status: "COMPLETED",
+      callback: {
+        execution_id: "exec-6",
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     const callLog: string[] = [];
     server.handleExecute = vi.fn(async () => {
@@ -274,7 +286,10 @@ describe("AER /execute route: post-response session finish", () => {
     async (durable) => {
       const server = makeRouteServer() as unknown as AERServer & {
         handleExecute: ReturnType<typeof vi.fn>;
-        pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+        pendingSessionFinish: Map<
+          string,
+          { callback: ExecutorCallbackRequest; credential: null }
+        >;
         callbackDelivery: CallbackDeliveryPrivates;
       };
       const executionId = "exec-callback";
@@ -293,9 +308,12 @@ describe("AER /execute route: post-response session finish", () => {
         },
       });
       server.pendingSessionFinish.set(executionId, {
-        execution_id: executionId,
-        status: "COMPLETED",
-        ...origin,
+        callback: {
+          execution_id: executionId,
+          status: "COMPLETED",
+          ...origin,
+        },
+        credential: null,
       });
       server.callbackDelivery.pending.set(key, {
         oeUrl: "http://oe",
@@ -349,12 +367,18 @@ describe("AER /execute route: post-response session finish", () => {
         };
       };
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     const executionId = "exec-memory-drain";
     server.pendingSessionFinish.set(executionId, {
-      execution_id: executionId,
-      status: "COMPLETED",
+      callback: {
+        execution_id: executionId,
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     let finishDrain!: (drained: boolean) => void;
     const drain = vi.fn(
@@ -400,12 +424,18 @@ describe("AER /execute route: post-response session finish", () => {
         };
       };
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     const executionId = "exec-memory-drain-timeout";
     server.pendingSessionFinish.set(executionId, {
-      execution_id: executionId,
-      status: "COMPLETED",
+      callback: {
+        execution_id: executionId,
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     const drain = vi.fn().mockResolvedValue(false);
     server.runtime.memoryWriter = { pendingWrites: 1, drain };
@@ -436,12 +466,18 @@ describe("AER /execute route: post-response session finish", () => {
   test("pending finish flushes tracing before releasing the session", async () => {
     const server = makeRouteServer() as unknown as AERServer & {
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     const executionId = "exec-trace-flush";
     server.pendingSessionFinish.set(executionId, {
-      execution_id: executionId,
-      status: "COMPLETED",
+      callback: {
+        execution_id: executionId,
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     server.handleExecute = vi
       .fn()
@@ -485,12 +521,18 @@ describe("AER /execute route: post-response session finish", () => {
   test("pending finish releases the session even when the tracing flush fails", async () => {
     const server = makeRouteServer() as unknown as AERServer & {
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     const executionId = "exec-trace-flush-fail";
     server.pendingSessionFinish.set(executionId, {
-      execution_id: executionId,
-      status: "COMPLETED",
+      callback: {
+        execution_id: executionId,
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     server.handleExecute = vi
       .fn()
@@ -520,11 +562,17 @@ describe("AER /execute route: post-response session finish", () => {
   test("a failing finish POST is swallowed: does not affect the already-sent response", async () => {
     const server = makeRouteServer() as unknown as AERServer & {
       handleExecute: ReturnType<typeof vi.fn>;
-      pendingSessionFinish: Map<string, ExecutorCallbackRequest>;
+      pendingSessionFinish: Map<
+        string,
+        { callback: ExecutorCallbackRequest; credential: null }
+      >;
     };
     server.pendingSessionFinish.set("exec-7", {
-      execution_id: "exec-7",
-      status: "COMPLETED",
+      callback: {
+        execution_id: "exec-7",
+        status: "COMPLETED",
+      },
+      credential: null,
     });
     server.handleExecute = vi
       .fn()

@@ -45,7 +45,7 @@ def captured_uvicorn_config(monkeypatch):
     [("1800000", 1800), ("1500", 2)],
 )
 async def test_run_applies_platform_shutdown_grace_period(
-    monkeypatch, captured_uvicorn_config, raw, expected_seconds
+    monkeypatch, captured_uvicorn_config, plaintext_serving, raw, expected_seconds
 ):
     monkeypatch.setenv("SHUTDOWN_GRACE_PERIOD_MS", raw)
 
@@ -57,7 +57,7 @@ async def test_run_applies_platform_shutdown_grace_period(
 
 @pytest.mark.asyncio
 async def test_run_preserves_uvicorn_default_without_platform_budget(
-    monkeypatch, captured_uvicorn_config
+    monkeypatch, captured_uvicorn_config, plaintext_serving
 ):
     monkeypatch.delenv("SHUTDOWN_GRACE_PERIOD_MS", raising=False)
 
@@ -82,7 +82,9 @@ async def test_run_rejects_invalid_platform_shutdown_budget(monkeypatch, raw):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("raw", ["1800000", "invalid", "0", "-1"])
-async def test_tool_run_ignores_aer_shutdown_budget(monkeypatch, captured_uvicorn_config, raw):
+async def test_tool_run_ignores_aer_shutdown_budget(
+    monkeypatch, captured_uvicorn_config, plaintext_serving, raw
+):
     monkeypatch.setenv("SHUTDOWN_GRACE_PERIOD_MS", raw)
 
     server = _ToolShutdownTestServer(SimpleNamespace(app_name="test-tool"))

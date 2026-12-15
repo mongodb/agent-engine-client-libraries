@@ -5,6 +5,10 @@ import { create } from "@bufbuild/protobuf";
 import { AttemptHeartbeatRequestSchema } from "../generated/workflow/v1/runtime_pb.js";
 import type { AttemptContext } from "../generated/workflow/v1/runtime_pb.js";
 import { WorkflowErrorCode } from "../generated/workflow/v1/common_pb.js";
+import {
+  runWithExecutionCredential,
+  type ExecutionCredential,
+} from "../execution_credential.js";
 import { runWithLogCorrelation } from "../log_correlation.js";
 import { getLogger } from "../logger.js";
 import { heartbeatIntervalMs } from "./attempt.js";
@@ -26,6 +30,7 @@ export class AttemptHeartbeat {
   constructor(
     private readonly attempt: AttemptContext,
     private readonly client: WorkflowClient,
+    private readonly credential: ExecutionCredential | null = null,
   ) {}
 
   async start(): Promise<void> {
@@ -33,8 +38,15 @@ export class AttemptHeartbeat {
       throw new Error("attempt heartbeat already started");
     }
     const request = this.request();
+    // Every renewal is a verified OE call. The interval timer keeps the frame
+    // that started it, so the turn's credential is bound explicitly rather
+    // than depending on which frame that was.
+    const renew = (): Promise<void> =>
+      runWithExecutionCredential(this.credential, () =>
+        this.client.heartbeat(request),
+      );
     try {
-      await this.client.heartbeat(request);
+      await renew();
     } catch (error) {
       throw new Error("initial durable attempt heartbeat failed", {
         cause: error,
@@ -45,7 +57,7 @@ export class AttemptHeartbeat {
       this.inFlight = this.inFlight.then(async () => {
         if (this.stopped) return;
         try {
-          await this.client.heartbeat(request);
+          await renew();
         } catch (error) {
           if (
             error instanceof WorkflowClientError &&

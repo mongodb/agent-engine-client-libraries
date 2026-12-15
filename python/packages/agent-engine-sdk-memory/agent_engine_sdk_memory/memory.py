@@ -166,6 +166,22 @@ def _normalize_sources(
     return resolved
 
 
+def _filter_kwargs(
+    metadata_filter: dict[str, Any] | None, include_unset: bool
+) -> dict[str, Any]:
+    """Filter arguments for a runtime search call, left out when unset.
+
+    An injected runtime written before these arguments existed must keep
+    receiving the call it receives today.
+    """
+    kwargs: dict[str, Any] = {}
+    if metadata_filter is not None:
+        kwargs["metadata_filter"] = metadata_filter
+    if include_unset:
+        kwargs["include_unset"] = True
+    return kwargs
+
+
 def _procedure_to_chunk(proc: dict[str, Any]) -> MemoryChunk:
     """Adapt a ``discover_procedures`` dict into a ``MemoryChunk``.
 
@@ -659,6 +675,9 @@ class Memory:
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        *,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         """Search semantic memories.
 
@@ -669,6 +688,14 @@ class Memory:
             include_history: Defaults to ``False``, returning current versions
                 only. Set ``True`` to also search retained predecessor versions
                 within ``top_k``.
+            metadata_filter: Return only memories whose metadata matches. Keys
+                are fully qualified index paths, so an attribute declared as
+                ``tier`` in the project's metadata partition configuration is
+                filtered as ``{"metadata.tier": "gold"}``; nothing is prefixed
+                for you. An undeclared or misspelled path raises
+                ``MemoryBadRequestError``.
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
         """
         resolved = self._resolve(user_id=user_id, visibility=visibility)
         return self._runtime.search_semantic(
@@ -677,6 +704,7 @@ class Memory:
             visibility=visibility,
             top_k=top_k,
             **({"include_history": True} if include_history else {}),
+            **_filter_kwargs(metadata_filter, include_unset),
         )
 
     def get_semantic(
@@ -841,6 +869,9 @@ class Memory:
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        *,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         """Search past episodes.
 
@@ -851,6 +882,14 @@ class Memory:
             session_id: Episodic memory is stored without a session, so a bound
                 or ambient ``session_id`` is not inherited here. Pass one
                 explicitly to filter to a single conversation.
+            metadata_filter: Return only memories whose metadata matches. Keys
+                are fully qualified index paths, so an attribute declared as
+                ``tier`` in the project's metadata partition configuration is
+                filtered as ``{"metadata.tier": "gold"}``; nothing is prefixed
+                for you. An undeclared or misspelled path raises
+                ``MemoryBadRequestError``.
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
         """
         resolved = self._resolve(
             user_id=user_id,
@@ -864,6 +903,7 @@ class Memory:
             visibility=visibility,
             session_id=resolved["session_id"],
             top_k=top_k,
+            **_filter_kwargs(metadata_filter, include_unset),
         )
 
     def list_episodes(
@@ -998,6 +1038,7 @@ class Memory:
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> list[dict[str, Any]]:
         """Discover procedures matching a query without loading full content.
 
@@ -1007,11 +1048,13 @@ class Memory:
                 in the project's metadata partition configuration is filtered
                 as ``{"metadata.tier": "gold"}``; nothing is prefixed for you.
                 Keys here are not validated against the declared set -- an
-                undeclared or misspelled path is not rejected and silently
-                yields no or degraded matches.
+                undeclared or misspelled path is not refused up front, and
+                the search fails with ``MemoryServerError``.
             include_history: Defaults to ``False``, returning current versions
                 only. Set ``True`` to also search retained predecessor versions
                 within ``top_k``.
+            include_unset: With ``metadata_filter``, also return procedures
+                that store no value for a filtered field.
         """
         resolved = self._resolve(user_id=user_id, visibility=visibility)
         return self._runtime.discover_procedures(
@@ -1023,6 +1066,7 @@ class Memory:
             similarity_threshold=similarity_threshold,
             metadata_filter=metadata_filter,
             **({"include_history": True} if include_history else {}),
+            **({"include_unset": True} if include_unset else {}),
         )
 
     def get_procedure(
@@ -1221,6 +1265,7 @@ class Memory:
         max_tokens: int | None = None,
         format_style: FormatStyle | str | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
     ) -> ContextResponse:
         """Build a unified memory context across memory types.
 
@@ -1234,16 +1279,21 @@ class Memory:
         Args:
             enabled_sources: Memory sources to include. ``None`` uses the
                 server default (episodic, semantic).
-            metadata_filter: One field-level filter applied to every enabled
-                source. Keys are fully qualified index paths, so an attribute
-                declared as ``tier`` in the project's metadata partition
-                configuration is filtered as ``{"metadata.tier": "gold"}``;
-                nothing is prefixed for you. Unlike
-                ``build_context_from_sources``, these keys are *not* validated
-                against the declared set -- an undeclared or misspelled path is
-                not rejected and silently yields no or degraded matches. Use
-                ``build_context_from_sources`` when you want a bad key to fail
-                loudly.
+            metadata_filter: One field-level filter applied to the ``stm``,
+                ``episodic``, ``semantic`` and ``procedural`` sources.
+                ``taxonomic`` terms are shared across the project and are
+                returned unfiltered. Keys are fully qualified index paths, so
+                an attribute declared as ``tier`` in the project's metadata
+                partition configuration is filtered as
+                ``{"metadata.tier": "gold"}``; nothing is prefixed for you.
+                When ``stm`` is enabled, an undeclared or misspelled path
+                raises ``MemoryBadRequestError``. Without ``stm`` the keys are
+                *not* validated against the declared set -- a bad path is not
+                refused up front, and the call fails with
+                ``MemoryServerError``. Use ``build_context_from_sources``
+                when you want a bad key refused with a message that names it.
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
             visibility: When supplied, the ambient (runtime-context) principal
                 is not auto-substituted for ``user_id``; the caller must supply
                 one explicitly if a user-scoped filter is needed.
@@ -1290,6 +1340,8 @@ class Memory:
             optional["format_style"] = format_style
         if include_memories:
             optional["include_memories"] = True
+        if include_unset:
+            optional["include_unset"] = True
         return self._runtime.build_context(
             query=query,
             user_id=resolved["user_id"],
@@ -1340,9 +1392,11 @@ class Memory:
             include_memories: When ``True``, the response's
                 ``selected_memories`` carries the post-budget ``MemoryChunk``
                 list instead of a formatted context; see :meth:`build_context`.
-            collapse_duplicate_content: When ``True`` (default), collapse
-                duplicate content — exact text matches and near-duplicates —
-                when merging results. Set ``False`` to receive every candidate
+            collapse_duplicate_content: When ``True`` (default), collapse a
+                memory that restates one from another source — same raw
+                messages cited, nearly the same text — when merging results.
+                Nothing is collapsed inside one source. Set ``False`` to
+                receive every candidate
                 each source contributed, up to its ``top_k``; a document
                 surfacing from both the vector and text legs is still returned
                 once either way. ``max_tokens`` still applies after merging, so
@@ -1404,6 +1458,7 @@ class Memory:
         tags: list[str] | None = None,
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         """Search one or more memory sources and return a single ranked list.
 
@@ -1414,15 +1469,21 @@ class Memory:
         ``docs/capability-matrix.md`` for current per-backend gaps.
         Per-source arguments are forwarded only to the sources that use them:
         ``session_id`` (episodic), ``domain`` (taxonomic), and ``tags`` /
-        ``similarity_threshold`` / ``metadata_filter`` (procedural). Results are
-        merged, sorted by ``similarity_score`` (descending, unscored last) and
-        truncated to ``top_k``.
+        ``similarity_threshold`` (procedural). Results are merged, sorted by
+        ``similarity_score`` (descending, unscored last) and truncated to
+        ``top_k``.
 
-        ``metadata_filter`` keys are fully qualified index paths -- an attribute
-        declared as ``tier`` is filtered as ``{"metadata.tier": "gold"}``, and
-        nothing is prefixed for you. They are not validated against the declared
-        set, so an undeclared or misspelled path is not rejected and silently
-        yields no or degraded matches.
+        ``metadata_filter`` applies to the semantic, episodic and procedural
+        sources. Taxonomic terms are shared across the project and carry no
+        metadata keys, so a filter together with the taxonomic source raises
+        ``ValueError`` before any request is made. Keys are fully qualified
+        index paths -- an attribute declared as ``tier`` is filtered as
+        ``{"metadata.tier": "gold"}``, and nothing is prefixed for you. On the
+        semantic and episodic sources an undeclared or misspelled path raises
+        ``MemoryBadRequestError``; on the procedural source it is not refused
+        up front, and the search fails with ``MemoryServerError``.
+        ``include_unset`` also returns memories that store no value for a
+        filtered field.
 
         When several sources are requested and one of them fails with a
         non-retryable server error (HTTP 500, 501 or 505 to 599), the other sources'
@@ -1432,6 +1493,8 @@ class Memory:
         raise.
 
         Raises:
+            ValueError: If ``metadata_filter`` is given and the taxonomic source
+                is requested.
             MemoryNotSupportedError: If a requested source is unavailable in this
                 mode. See ``docs/capability-matrix.md`` for current gaps.
             MemoryServerError: If every requested source fails on the server, or
@@ -1450,10 +1513,21 @@ class Memory:
         )
         rid = resolved["user_id"]
         rsession = resolved["session_id"]
+        requested = _normalize_sources(sources)
+        if metadata_filter and SearchSource.TAXONOMIC in requested:
+            raise ValueError(
+                "metadata_filter cannot be combined with the taxonomic source: "
+                "taxonomic terms are shared and carry no metadata keys"
+            )
+        filter_kwargs = _filter_kwargs(metadata_filter, include_unset)
 
         legs: dict[SearchSource, Callable[[], Iterable[MemoryChunk]]] = {
             SearchSource.SEMANTIC: lambda: self._runtime.search_semantic(
-                query=query, user_id=rid, visibility=visibility, top_k=top_k
+                query=query,
+                user_id=rid,
+                visibility=visibility,
+                top_k=top_k,
+                **filter_kwargs,
             ),
             SearchSource.EPISODIC: lambda: self._runtime.search_episodes(
                 query=query,
@@ -1461,6 +1535,7 @@ class Memory:
                 visibility=visibility,
                 session_id=rsession,
                 top_k=top_k,
+                **filter_kwargs,
             ),
             SearchSource.TAXONOMIC: lambda: self._runtime.search_taxonomic(
                 query=query,
@@ -1479,11 +1554,11 @@ class Memory:
                     top_k=top_k,
                     similarity_threshold=similarity_threshold,
                     metadata_filter=metadata_filter,
+                    **({"include_unset": True} if include_unset else {}),
                 )
             ),
         }
 
-        requested = _normalize_sources(sources)
         chunks: list[MemoryChunk] = []
         failed: list[tuple[SearchSource, MemoryServerError]] = []
         for source in requested:

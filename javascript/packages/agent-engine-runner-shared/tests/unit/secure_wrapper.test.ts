@@ -3418,22 +3418,18 @@ describe("per-call abort of a callback-routed tool", () => {
   });
 });
 
-describe("tool output guardrail block", () => {
+describe("tool result rejected by the OE", () => {
   afterEach(() => {
     resetHooks();
   });
 
-  function blockedSettlement(): Response {
-    return new Response(
-      JSON.stringify({
-        code: "GUARDRAIL_BLOCKED",
-        error: "PII guardrail blocked",
-      }),
-      { status: 422 },
-    );
+  function rejectedSettlement(): Response {
+    return new Response(JSON.stringify({ error: "rejected" }), {
+      status: 422,
+    });
   }
 
-  test("a local result that the OE blocks with 422 raises and is never returned", async () => {
+  test("a local result that the OE rejects with 422 raises and is never returned", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -3441,7 +3437,7 @@ describe("tool output guardrail block", () => {
         .mockResolvedValueOnce(
           jsonResponse({ proceed: true, route_to: "callback" }),
         )
-        .mockResolvedValueOnce(blockedSettlement()),
+        .mockResolvedValueOnce(rejectedSettlement()),
     );
     const wrapper = new SecureToolWrapper("http://localhost:8080", "exec-1");
     const err = await wrapper
@@ -3458,7 +3454,7 @@ describe("tool output guardrail block", () => {
     expect(String((err as Error).message)).not.toContain("jane@");
   });
 
-  test("a local suspend that the OE blocks with 422 raises and starts no review", async () => {
+  test("a local suspend that the OE rejects with 422 raises and starts no review", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -3466,7 +3462,7 @@ describe("tool output guardrail block", () => {
         .mockResolvedValueOnce(
           jsonResponse({ proceed: true, route_to: "callback" }),
         )
-        .mockResolvedValueOnce(blockedSettlement()),
+        .mockResolvedValueOnce(rejectedSettlement()),
     );
     const handler = vi.fn(() => ({ decision: "approved" }));
     registerSuspendHandler(handler);

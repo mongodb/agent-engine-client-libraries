@@ -4057,31 +4057,31 @@ class TestDurableToolFailureRedaction:
         assert decoded.error == message
 
 
-class TestToolOutputGuardrailBlock:
-    """The OE answers a blocked local tool result with 422; the runner must stop."""
+class TestToolResultRejected:
+    """The OE rejects a local tool result with a 4xx; the runner must stop."""
 
     _SERVICE = "https://oe.ns.svc.cluster.local:8443"
 
     @classmethod
-    def _assert_one_blocked_post(cls, client: MagicMock) -> None:
-        # A 422 is final: a retry would deliver the blocked result again.
+    def _assert_one_rejected_post(cls, client: MagicMock) -> None:
+        # A 4xx is final: a retry would deliver the rejected result again.
         assert client.post.call_count == 1
         assert client.post.call_args.args[0] == f"{cls._SERVICE}/tool/result"
 
     @classmethod
     def _oe_answers_422(cls) -> Any:
-        """Patch the HTTP client so /tool/result answers the OE's block response."""
+        """Patch the HTTP client so /tool/result answers a 422."""
         create_client = patch("agent_engine_runner_shared.secure_wrapper.get_shared_client")
         client = create_client.start().return_value
         TestOeRoundTripSpans._wire_stream_to_post(client)
         client.post.return_value = httpx.Response(
             422,
-            json={"code": "GUARDRAIL_BLOCKED", "error": "PII guardrail blocked"},
+            json={"error": "rejected"},
             request=httpx.Request("POST", f"{cls._SERVICE}/tool/result"),
         )
         return create_client, client
 
-    def test_a_blocked_local_result_raises_and_is_never_returned(self) -> None:
+    def test_a_rejected_local_result_raises_and_is_never_returned(self) -> None:
         from agent_engine_runner_shared.models import ToolExecuteResponse
         from agent_engine_runner_shared.secure_wrapper import SecureToolWrapper, ToolPlatformError
 
@@ -4099,9 +4099,9 @@ class TestToolOutputGuardrailBlock:
         finally:
             create_client.stop()
         assert "jane@" not in str(caught.value)
-        self._assert_one_blocked_post(client)
+        self._assert_one_rejected_post(client)
 
-    def test_a_blocked_suspend_raises_and_starts_no_review(self) -> None:
+    def test_a_rejected_suspend_raises_and_starts_no_review(self) -> None:
         from unittest.mock import Mock
 
         from agent_engine_runner_shared import hooks
@@ -4136,4 +4136,4 @@ class TestToolOutputGuardrailBlock:
             create_client.stop()
             clear_execution_context(tokens)
             hooks.reset_hooks()
-        self._assert_one_blocked_post(client)
+        self._assert_one_rejected_post(client)

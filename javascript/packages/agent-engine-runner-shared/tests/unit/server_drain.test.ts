@@ -37,6 +37,9 @@ import {
   clearWorkflowAdapter,
   registerWorkflowAdapter,
 } from "../../src/hooks.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 function makeRequest(overrides: Partial<DrainRequest> = {}): DrainRequest {
   return {

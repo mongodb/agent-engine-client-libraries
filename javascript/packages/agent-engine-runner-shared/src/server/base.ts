@@ -7,6 +7,7 @@
  * Mirrors Python's `BaseServer` (FastAPI/uvicorn → Fastify).
  */
 
+import type https from "node:https";
 import fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import { ZodError } from "zod";
@@ -22,6 +23,7 @@ import {
   redactToolErrorText,
   requestNamedCredentialValues,
 } from "../tool_api_error.js";
+import { servingTLSMaterial, tlsConfiguredInEnv } from "../tls_client.js";
 import { Metrics } from "../metrics.js";
 import { HealthStatus, type HealthResponse } from "../models.js";
 import { tracingStatus } from "../tracing/index.js";
@@ -35,6 +37,45 @@ import { getRequestExecutionId } from "./request_execution.js";
 import { markStartupComplete } from "../startup_state.js";
 
 const logger = getLogger("agent_engine_runner_shared.server.base");
+
+/** Set by the Orchestration Engine when it delivers the workload-identity leaf. */
+const WORKLOAD_MTLS_SERVING_ENV = "AGENTIC_WORKLOAD_MTLS_SERVING";
+
+/** Set on oneshot fctr workloads, whose kubelet HTTP probes need the plaintext port. */
+const WORKLOAD_ONESHOT_ENV = "AGENTIC_WORKLOAD_ONESHOT";
+
+/** Set by a local development stack on its runners, which hold no TLS material. */
+const WORKLOAD_ALLOW_PLAINTEXT_SERVING_ENV =
+  "AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING";
+
+export function servingHTTPSOptions(): https.ServerOptions | undefined {
+  if (process.env[WORKLOAD_MTLS_SERVING_ENV] !== "1") {
+    if (process.env[WORKLOAD_ONESHOT_ENV] === "1") {
+      return undefined;
+    }
+    if (process.env[WORKLOAD_ALLOW_PLAINTEXT_SERVING_ENV] !== "1") {
+      throw new Error(
+        "AGENTIC_WORKLOAD_MTLS_SERVING is not 1 and " +
+          "AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING is not 1: refusing to " +
+          "serve the workload port over plaintext. Upgrade the project's " +
+          "Orchestration Engine to an mTLS-capable release before running " +
+          "this runner SDK (or run via `agentengine dev up` for local " +
+          "development).",
+      );
+    }
+    if (!tlsConfiguredInEnv()) {
+      return undefined;
+    }
+  }
+  const paths = servingTLSMaterial();
+  return {
+    cert: paths.cert,
+    key: paths.key,
+    ca: paths.ca,
+    requestCert: true,
+    rejectUnauthorized: true,
+  };
+}
 
 export const DEFAULT_PORTS: Record<string, number> = {
   aer: 8001,
@@ -163,7 +204,12 @@ export abstract class BaseServer {
 
   createApp(): FastifyInstance {
     const corsPolicy = resolveCorsPolicy(process.env["CORS_ALLOWED_ORIGINS"]);
-    const app = fastify({ logger: false });
+    const httpsOptions = servingHTTPSOptions();
+    const app = (
+      httpsOptions
+        ? fastify({ logger: false, https: httpsOptions })
+        : fastify({ logger: false })
+    ) as FastifyInstance;
 
     void app.register(cors, {
       origin: corsPolicy.origin,

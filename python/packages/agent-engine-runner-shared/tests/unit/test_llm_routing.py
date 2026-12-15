@@ -1592,10 +1592,18 @@ class TestCallerRecordedConversation:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("streaming", [False, True])
-    async def test_the_platform_forwarded_call_marks_its_spans(self, streaming):
+    @pytest.mark.parametrize(
+        ("pii_masked", "expected"),
+        [
+            (None, [("agent_engine.internal.input_messages.recorded_by", "caller")]),
+            (True, [("agent_engine.pii_masked", True)]),
+        ],
+        ids=["field_absent_marks", "pii_masked_records_the_sent_prompt"],
+    )
+    async def test_the_platform_forwarded_call_marks_its_spans(
+        self, streaming, pii_masked, expected
+    ):
         from agent_engine_runner_shared.tracing.conversation import (
-            ATTR_INPUT_MESSAGES_RECORDED_BY,
-            RECORDED_BY_CALLER,
             mark_recorded_by_caller,
         )
 
@@ -1606,16 +1614,18 @@ class TestCallerRecordedConversation:
             # Stands in for the framework instrumentor creating the model span.
             span = MagicMock()
             mark_recorded_by_caller(span)
-            markers.append(span.set_attribute.call_args)
+            markers.append([c.args for c in span.set_attribute.call_args_list])
             yield LLMStreamChunk(content="ok")
 
-        request = LLMPodInvokeRequest(
-            execution_id="exec-1",
-            arguments=InvokeLLMRequestArguments(
-                model="gpt-4o",
-                messages=[{"role": "user", "content": "Hi"}],
-            ),
-        )
+        wire = {
+            "execution_id": "exec-1",
+            "model": "gpt-4o",
+            "messages": [{"role": "user", "content": "Hi"}],
+        }
+        if pii_masked is not None:
+            wire["pii_masked"] = pii_masked
+        request = LLMPodInvokeRequest.model_validate(wire)
+        assert "pii_masked" not in (request.arguments.model_extra or {})
         with patch.object(
             server,
             "_create_llm_for_pod",
@@ -1626,9 +1636,7 @@ class TestCallerRecordedConversation:
             else:
                 await server._handle_invoke_llm(request)
 
-        assert markers == [
-            ((ATTR_INPUT_MESSAGES_RECORDED_BY, RECORDED_BY_CALLER),),
-        ]
+        assert markers == [expected]
 
     @pytest.mark.asyncio
     async def test_a_direct_tool_llm_call_is_not_marked(self):

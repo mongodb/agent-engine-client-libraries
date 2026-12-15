@@ -87,6 +87,102 @@ test("redactText stays linear on repeated unterminated PEM headers", () => {
   expect(performance.now() - started).toBeLessThan(1_000);
 });
 
+test("redactText fails closed when URL userinfo sits behind a slash", () => {
+  for (const text of [
+    "https://user:123/secret@oe:4319/v1/traces",
+    'export failed for "https://user:123/secret@oe:4319/v1/traces"',
+  ]) {
+    const redacted = redactText(text);
+    expect(redacted).not.toContain("user");
+    expect(redacted).not.toContain("123");
+    expect(redacted).not.toContain("secret");
+    expect(redacted).toContain("<redacted-url>");
+  }
+});
+
+test("redactText fails closed when a slash ends the password right before an at sign", () => {
+  for (const text of [
+    "https://user:pass/@host",
+    'export failed for "https://user:pa/ss/@host/v1/traces"',
+  ]) {
+    const redacted = redactText(text);
+    expect(redacted).not.toContain("user");
+    expect(redacted).not.toContain("pass");
+    expect(redacted).not.toContain("pa/ss");
+    expect(redacted).toContain("<redacted-url>");
+  }
+});
+
+test("redactText masks only the userinfo when a scoped path follows real userinfo", () => {
+  expect(redactText("GET https://u:p@registry.npmjs.org/@types/node")).toBe(
+    "GET https://<redacted>:<redacted>@registry.npmjs.org/@types/node",
+  );
+});
+
+test("redactText masks whole a credential-shaped at sign after a numeric-port path", () => {
+  expect(redactText("fetch https://host:8443/files/report@2x.png failed")).toBe(
+    "fetch <redacted-url> failed",
+  );
+});
+
+test("redactText keeps URLs whose path segment starts with an at sign", () => {
+  for (const text of [
+    "GET https://registry.npmjs.org/@types/node failed",
+    "see https://host/@user/profile",
+    "see https://host:8443/@user/profile",
+  ]) {
+    expect(redactText(text)).toBe(text);
+  }
+});
+
+test("redactText stays linear on credential-free URL tokens", () => {
+  for (const text of [
+    "x://" + ":".repeat(20_000) + "/" + "a".repeat(20_000),
+    "a://:/".repeat(20_000),
+  ]) {
+    const started = performance.now();
+    expect(redactText(text)).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
+});
+
+test("redactText masks every at sign in a password, not just the first", () => {
+  expect(redactText("https://user:pass@word@host/path")).toBe(
+    "https://<redacted>:<redacted>@host/path",
+  );
+});
+
+test("redactText masks userinfo with an empty username", () => {
+  for (const [text, want] of [
+    ["redis://:pw@cache:6379/0", "redis://<redacted>:<redacted>@cache:6379/0"],
+    ["https://:pass@host/x", "https://<redacted>:<redacted>@host/x"],
+  ] as const) {
+    expect(redactText(text)).toBe(want);
+  }
+});
+
+test("redactText masks an embedded URL's userinfo behind a port path", () => {
+  expect(redactText("https://proxy:8443/@x?next=https://user:pass/@host")).toBe(
+    "<redacted-url>",
+  );
+});
+
+test("redactText keeps a port path token whose nested URL has no userinfo", () => {
+  const text = "GET https://proxy:8443/@x?next=https://example.com/a failed";
+  expect(redactText(text)).toBe(text);
+});
+
+test("redactText stays linear on a dot-joined scheme run and nested port tokens", () => {
+  const dotRun = "scheme://" + "a.".repeat(32_000);
+  let started = performance.now();
+  expect(redactText(dotRun)).toBe(dotRun);
+  expect(performance.now() - started).toBeLessThan(1_000);
+
+  started = performance.now();
+  expect(redactText("https://a:1/@".repeat(5_000))).toBe("<redacted-url>");
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
+
 test("redactText scrubs a bare-token URL credential (no user:pass pair)", () => {
   const redacted = redactText(
     "clone failed: https://ghp_abcdef123456@github.com/org/repo",
@@ -94,6 +190,28 @@ test("redactText scrubs a bare-token URL credential (no user:pass pair)", () => 
 
   expect(redacted).not.toContain("ghp_abcdef123456");
   expect(redacted).toContain("github.com/org/repo");
+});
+
+test("redactText masks userinfo whose user name carries an at sign", () => {
+  expect(
+    redactText("https://john@example.com:s3cret@git.example.com/repo.git"),
+  ).toBe("https://<redacted>:<redacted>@git.example.com/repo.git");
+});
+
+test("redactText keeps a host:port pair and an empty password unchanged", () => {
+  expect(redactText("https://user:@host")).toBe(
+    "https://<redacted>:<redacted>@host",
+  );
+  expect(redactText("https://host:8443/@user/profile")).toBe(
+    "https://host:8443/@user/profile",
+  );
+});
+
+test("redactText stays linear on a long at-sign run", () => {
+  const atRun = "x https://" + "@".repeat(64_000) + "/x y";
+  const started = performance.now();
+  expect(redactText(atRun)).toBe(atRun);
+  expect(performance.now() - started).toBeLessThan(1_000);
 });
 
 test("summarizeSubprocessFailure prefers the meaningful output line", () => {

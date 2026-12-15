@@ -14,7 +14,9 @@ Usage:
     # OTEL_EXPORTER_OTLP_TRACES_ENDPOINT before calling setup_tracing() — no
     # code change required. AGENTIC_PLATFORM_OTEL_CONTENT_CAPTURE controls whether
     # OTLP spans carry full prompt/completion content or metadata only
-    # (default: metadata-only).
+    # (default: metadata-only). An endpoint that names the platform intake (the
+    # OE_URL host) must be https and needs the TLS material mount; otherwise
+    # OTLP export setup fails and the platform exporter keeps the spans.
 
     # Create a custom span within the current trace:
     tracer = get_tracer(__name__)

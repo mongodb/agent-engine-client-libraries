@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import socket
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -30,6 +33,7 @@ from mcp import MCPError
 from mcp.server.mcpserver import MCPServer
 
 from agent_engine_runner_shared.agent_config import RuntimeMCPConfig, RuntimeMCPServerConfig
+from agent_engine_runner_shared.mcp_lock import LOCK_FILE_NAME, load_mcp_lock, reconcile_mcp_tools
 from agent_engine_runner_shared.mcp_tools import (
     MCPConfigError,
     MCPToolBinding,
@@ -350,3 +354,64 @@ def test_status_is_captured_before_context_teardown() -> None:
             )
     finally:
         mcp_tools._open_mcp_client = original
+
+
+_TOKEN_SENTINEL = "sentinel-mcp-token-7f3a9c"
+
+
+def _broker_bound_binding(directory: Path, url: str) -> MCPToolBinding:
+    (directory / "agent.yaml").write_text("name: era-agent\n", encoding="utf-8")
+    (directory / LOCK_FILE_NAME).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "servers": [
+                    {
+                        "name": "era",
+                        "url": url,
+                        "resource": url,
+                        "tools": [
+                            {
+                                "name": "add",
+                                "description": "Add two integers",
+                                "input_schema": {"type": "object", "properties": {}},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    lock = load_mcp_lock(directory / "agent.yaml")
+    (binding,) = reconcile_mcp_tools(
+        RuntimeMCPConfig.model_validate({"servers": {"era": {"timeout_seconds": 10}}}), lock
+    )
+    return binding
+
+
+@pytest.mark.parametrize("reject_discover", [False, True], ids=["modern", "legacy"])
+def test_lock_built_tool_calls_either_era_without_a_token(
+    reject_discover: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("ERA_MCP_TOKEN", _TOKEN_SENTINEL)
+    environ_before = dict(os.environ)
+    caplog.set_level(logging.DEBUG)
+
+    with _serve(reject_discover=reject_discover) as (url, recorder):
+        binding = _broker_bound_binding(tmp_path, url)
+        assert recorder.methods == []
+        result = asyncio.run(_call_mcp_tool(binding, {"a": 2, "b": 5}))
+
+    assert '"sum": 7' in result.content[0]["text"]
+    assert ("server/discover" in recorder.methods) is True
+    assert ("initialize" in recorder.methods) is reject_discover
+    assert recorder.header_values("authorization") == []
+    assert _TOKEN_SENTINEL not in json.dumps(recorder.headers)
+    assert dict(os.environ) == environ_before
+    assert _TOKEN_SENTINEL not in caplog.text
+    assert _TOKEN_SENTINEL not in repr(binding) + result.model_dump_json()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["agent.yaml", LOCK_FILE_NAME]

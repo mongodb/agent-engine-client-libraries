@@ -11,6 +11,10 @@
 
 import { NullExecutionCallback } from "@mongodb-js/agent-engine-sdk";
 
+import {
+  runWithExecutionCredential,
+  type ExecutionCredential,
+} from "./execution_credential.js";
 import { getLogger } from "./logger.js";
 import { fetchPlatform, getFetchOptionsWithTLS } from "./tls_client.js";
 
@@ -30,6 +34,11 @@ export interface NodeExecutionLoggerOpts {
   userId?: string | null;
   orgId?: string | null;
   projectId?: string | null;
+  /**
+   * The turn's credential. Graph callbacks can fire from frames that do not
+   * carry the turn's context, and `/node/execution` is a verified route.
+   */
+  credential?: ExecutionCredential | null;
 }
 
 export class NodeExecutionLogger extends NullExecutionCallback {
@@ -39,6 +48,7 @@ export class NodeExecutionLogger extends NullExecutionCallback {
   private readonly userId: string | null;
   private readonly orgId: string | null;
   private readonly projectId: string | null;
+  private readonly credential: ExecutionCredential | null;
   private readonly nodeStartTimes: Map<string, Date> = new Map();
 
   constructor(opts: NodeExecutionLoggerOpts) {
@@ -49,6 +59,7 @@ export class NodeExecutionLogger extends NullExecutionCallback {
     this.userId = opts.userId ?? null;
     this.orgId = opts.orgId ?? null;
     this.projectId = opts.projectId ?? null;
+    this.credential = opts.credential ?? null;
   }
 
   override onNodeStart(
@@ -199,13 +210,15 @@ export class NodeExecutionLogger extends NullExecutionCallback {
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
       const tlsOptions = getFetchOptionsWithTLS(this.oeUrl);
-      const response = await fetchPlatform(`${this.oeUrl}/node/execution`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-        ...tlsOptions,
-      });
+      const response = await runWithExecutionCredential(this.credential, () =>
+        fetchPlatform(`${this.oeUrl}/node/execution`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+          ...tlsOptions,
+        }),
+      );
       // `fetch` only rejects on network/abort errors, not on HTTP error
       // statuses — surface a non-2xx so an OE-side failure isn't silently
       // swallowed. Stays non-fatal: node events are best-effort observability.

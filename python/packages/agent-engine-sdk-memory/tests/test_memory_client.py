@@ -1871,6 +1871,40 @@ def test_discover_procedures_client_forwards_history_opt_in(
     assert rows[0]["memory_lineage_id"] == "lineage-1"
 
 
+_CLIENT_FILTERED_READS = {
+    "semantic": lambda c, **kw: c.fetch_semantic_memories("q", "o", "p", **kw),
+    "episodic": lambda c, **kw: c.fetch_episodic_memories("q", "o", "p", **kw),
+    "procedural": lambda c, **kw: c.discover_procedures("q", "o", "p", **kw),
+    "context": lambda c, **kw: c.build_context(
+        query="q", session_id="s", org_id="o", user_id="u", project_id="p", **kw
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "read", _CLIENT_FILTERED_READS.values(), ids=_CLIENT_FILTERED_READS.keys()
+)
+def test_client_read_sends_filter_keys_only_when_given(mock_httpx_client, read):
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "memories": [],
+        "formatted_context": "c",
+        "metadata": {},
+    }
+    mock_httpx_client.post.return_value = response
+    client = MemoryClient("http://localhost:8081")
+
+    read(client)
+    unfiltered = mock_httpx_client.post.call_args.kwargs["json"]
+    read(client, metadata_filter={"metadata.product": "apple"}, include_unset=True)
+    filtered = mock_httpx_client.post.call_args.kwargs["json"]
+
+    assert "metadata_filter" not in unfiltered
+    assert "include_unset" not in unfiltered
+    assert filtered["metadata_filter"] == {"metadata.product": "apple"}
+    assert filtered["include_unset"] is True
+
+
 @pytest.mark.parametrize(
     "response",
     [

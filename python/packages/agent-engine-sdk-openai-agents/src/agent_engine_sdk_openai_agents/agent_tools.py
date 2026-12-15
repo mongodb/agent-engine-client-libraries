@@ -133,7 +133,30 @@ def _captured_by_as_tool(invoker: object) -> dict[str, Any]:
         and implementation.__qualname__ == "Agent.as_tool.<locals>._run_agent_impl"
     ):
         return {}
-    return dict(inspect.getclosurevars(implementation).nonlocals)
+    captured = dict(inspect.getclosurevars(implementation).nonlocals)
+    if "run_config" not in captured:
+        captured.update(_run_config_behind_resolver(captured.get("resolve_run_config")))
+    return captured
+
+
+def _run_config_behind_resolver(resolver: object) -> dict[str, Any]:
+    """The run config a newer ``as_tool`` hides behind its resolver closure.
+
+    From openai-agents 0.26.2 the implementation captures a resolver instead of
+    the run config itself. Only the SDK's own resolver is read, so a wrapped one
+    still leaves the option unreadable and the tool is refused.
+    """
+    if not (
+        inspect.isfunction(resolver)
+        and resolver.__module__ == sdk_agent.__name__
+        and resolver.__qualname__ == "Agent.as_tool.<locals>.resolve_run_config"
+    ):
+        return {}
+    return {
+        name: value
+        for name, value in inspect.getclosurevars(resolver).nonlocals.items()
+        if name == "run_config"
+    }
 
 
 @dataclass(frozen=True)

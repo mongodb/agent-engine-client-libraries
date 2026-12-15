@@ -142,9 +142,10 @@ response to a formatted string, and the per-source path does not thread the opti
 through `TenantRuntime` yet.
 
 `Memory.build_context_from_sources` also accepts `collapse_duplicate_content`
-(default `True`). Set it to `False` to skip the content-based duplicate collapse —
-exact text matches and near-duplicates — both within a hybrid source and across
-sources, so each source contributes every candidate up to its `top_k` (a document
+(default `True`). Nothing is collapsed inside one source; across sources, a memory
+that cites the same raw messages as another and reads nearly the same is dropped.
+Set it to `False` to skip that collapse, so each source contributes every
+candidate up to its `top_k` (a document
 surfacing from both the vector and text legs is still returned once either way;
 `max_tokens` still applies after merging). Like the response-shaping options above,
 app-bound mode raises `MemoryNotSupportedError` when the flag is set to `False`,

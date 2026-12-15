@@ -83,6 +83,7 @@ class FakeRuntime:
         max_tokens: int | None = None,
         format_style: FormatStyle | str | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
     ) -> ContextResponse:
         self._record("build_context", locals())
         return ContextResponse(formatted_context="ctx", metadata=ContextMetadata())
@@ -112,6 +113,8 @@ class FakeRuntime:
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         self._record("search_semantic", locals())
         return []
@@ -124,6 +127,8 @@ class FakeRuntime:
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         self._record("search_episodes", locals())
         return []
@@ -151,6 +156,7 @@ class FakeRuntime:
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> list[dict[str, Any]]:
         self._record("discover_procedures", locals())
         return []
@@ -707,6 +713,22 @@ def test_discover_procedures_forwards_history_opt_in() -> None:
     _bound(runtime).discover_procedures(query="q", include_history=True)
 
     assert runtime.calls["discover_procedures"]["include_history"] is True
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["search_semantic", "search_episodes", "discover_procedures", "build_context"],
+)
+def test_read_forwards_metadata_filter_and_include_unset(method: str) -> None:
+    runtime = FakeRuntime()
+
+    getattr(_bound(runtime), method)(
+        query="q", metadata_filter={"metadata.product": "apple"}, include_unset=True
+    )
+
+    call = runtime.calls[method]
+    assert call["metadata_filter"] == {"metadata.product": "apple"}
+    assert call["include_unset"] is True
 
 
 def test_build_context_delegates_to_runtime_with_session() -> None:

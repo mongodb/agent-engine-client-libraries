@@ -37,6 +37,8 @@ export * from "./agent_config.js";
 
 export * from "./mcp_tools.js";
 
+export * from "./mcp_lock.js";
+
 export {
   DEFAULT_MCP_OAUTH_CLIENT_NAME,
   DEFAULT_MCP_OAUTH_REDIRECT_URI,
@@ -66,7 +68,11 @@ export {
 
 export * from "./hooks.js";
 export * from "./workflow/index.js";
-export { fetchPlatform, getFetchOptionsWithTLS } from "./tls_client.js";
+export {
+  fetchPlatform,
+  getFetchOptionsWithTLS,
+  isPlatformIntakeURL,
+} from "./tls_client.js";
 export { quotePathSegment } from "./http_path.js";
 export { resolveOeUrl } from "./server/oe_url.js";
 

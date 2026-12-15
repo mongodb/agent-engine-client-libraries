@@ -12,6 +12,10 @@ import threading
 from collections.abc import Callable
 
 from agent_engine_runner_shared.context import bind_log_execution_id, get_log_execution_id
+from agent_engine_runner_shared.execution_credential import (
+    ExecutionCredential,
+    bind_execution_credential,
+)
 from agent_engine_runner_shared.generated.workflow.v1.common_pb2 import (
     WORKFLOW_ERROR_CODE_NOT_FOUND,
     WORKFLOW_ERROR_CODE_STALE_FENCE,
@@ -70,6 +74,7 @@ class AttemptHeartbeat:
         oe_url: str | None = None,
         send: Callable[[AttemptHeartbeatRequest], None] | None = None,
         start_timeout_seconds: float = _START_TIMEOUT_SECONDS,
+        credential: ExecutionCredential | None = None,
     ) -> None:
         if interval_seconds <= 0:
             raise ValueError("interval_seconds must be positive")
@@ -80,6 +85,7 @@ class AttemptHeartbeat:
         self._oe_url = oe_url
         self._send = send
         self._start_timeout_seconds = start_timeout_seconds
+        self._credential = credential
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._lease_lost = threading.Event()
@@ -104,11 +110,13 @@ class AttemptHeartbeat:
         self._ready.clear()
         self._startup_error = None
         # A thread starts with an empty context, and the attempt names its
-        # own execution; the heartbeat reads no other execution state.
+        # own execution; the heartbeat reads no other execution state. The
+        # renewal route verifies the turn's credential, so it is carried in
+        # explicitly rather than inherited.
         execution_id = self._request.workflow_identity.execution_id or get_log_execution_id()
 
         def _run_bound() -> None:
-            with bind_log_execution_id(execution_id):
+            with bind_log_execution_id(execution_id), bind_execution_credential(self._credential):
                 self._run()
 
         self._thread = threading.Thread(

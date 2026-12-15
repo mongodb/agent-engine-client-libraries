@@ -283,7 +283,7 @@ def test_password_only_userinfo_is_not_sent(report_server, monkeypatch):
 
 
 @pytest.mark.parametrize("phase", ["hook", "bind", "serving"])
-def test_real_listener_boundary(report_server, monkeypatch, phase):
+def test_real_listener_boundary(report_server, monkeypatch, plaintext_serving, phase):
     import socket
     from types import SimpleNamespace
 

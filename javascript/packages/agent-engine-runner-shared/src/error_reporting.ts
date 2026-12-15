@@ -41,11 +41,48 @@ const MAX_REDACT_DEPTH = 12;
 const SECRET_INLINE_PATTERN =
   /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)(["']?\s*[=:]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*$|'(?:\\.|[^'\\])*$|[^\s,;]+)/gi;
 const BEARER_PATTERN = /\b(bearer)\s+[A-Za-z0-9._\-+/=~]+/gi;
-const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^:/\s@]+:[^@\s/]+@/gi;
+// Optional userinfo group: a scheme run without userinfo is skipped, keeping the scan linear.
+// The username may be empty (`redis://:pw@host`) and may carry an unescaped "@"
+// (`https://john@example.com:s3cret@git.example.com`), as the Python runner's run allows.
+// Greedy to the last "@" before "/" or whitespace, as the Python runner's pattern is.
+const URL_USERINFO_PATTERN =
+  /\b([a-z][a-z0-9+.-]*)(?:(:\/\/)[^:/\s]*:[^\s/]*@)?/gi;
 // Bare-token form (scheme://token@host, no ":" separator) — e.g. a GitHub PAT
 // embedded as `https://ghp_xxx@github.com`. Applied after URL_USERINFO_PATTERN
 // so a user:pass@ pair is never double-matched by this looser pattern.
-const URL_USERINFO_BARE_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^:/\s@]+@/gi;
+const URL_USERINFO_BARE_PATTERN =
+  /\b([a-z][a-z0-9+.-]*)(?:(:\/\/)[^:/\s@]+@)?/gi;
+// Fail-closed net for userinfo the two patterns above cannot reach: an
+// unescaped "/" in the password ends their run at the authority's first "/",
+// so the "@" sits in what a URL parser reads as the path. The first run
+// excludes ":" so the userinfo separator is unambiguous; the text between that
+// ":" and the next "/" is captured because it is either a port or a password.
+// An "@" after a non-"/" character masks the token in both cases. An "@" that
+// starts a path segment masks it only when that text is not all digits, so
+// `https://host:8443/@user/profile` stays while `https://user:pass/@host` is
+// masked; a digits-only password before "/@" cannot be told from a port. A
+// "@" in that text means the authority already had real userinfo, which the
+// patterns above masked. Matches the Python runner's
+// `_UNREACHABLE_USERINFO_URL_PATTERN`.
+const UNREACHABLE_USERINFO_URL_PATTERN =
+  /\b[a-z][a-z0-9+.-]*(?::\/\/[^:/\s"']*:([^/\s"']*)\/([^\s"']*))?/gi;
+const USERINFO_TERMINATOR_PATTERN = /[^/]@/;
+const PORT_PATTERN = /^\d+$/;
+
+function isUnreachableUserinfo(afterColon: string, tail: string): boolean {
+  if (USERINFO_TERMINATOR_PATTERN.test(tail)) return true;
+  if (
+    tail.includes("@") &&
+    !afterColon.includes("@") &&
+    !PORT_PATTERN.test(afterColon)
+  ) {
+    return true;
+  }
+  // A kept token is not rescanned, so an embedded URL's userinfo must mask it whole.
+  const schemeStart = tail.indexOf("://");
+  return schemeStart >= 0 && tail.indexOf("@", schemeStart + 3) >= 0;
+}
+
 const ATLAS_SERVICE_ACCOUNT_SECRET_PATTERN = /\bmdb_sa_sk_[A-Za-z0-9_-]+/g;
 const API_KEY_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g;
 const PEM_KEY_LABEL = "(?:(?:RSA|EC|OPENSSH|ENCRYPTED|DSA) )?PRIVATE KEY";
@@ -328,8 +365,18 @@ export function redactText(text: string): string {
   // `secret=-----BEGIN …` and leave the key body without a header to match.
   let redacted = redactPrivateKeys(text);
   if (homeDir) redacted = redacted.split(homeDir).join("<home>");
-  redacted = redacted.replace(URL_USERINFO_PATTERN, "$1<redacted>:<redacted>@");
-  redacted = redacted.replace(URL_USERINFO_BARE_PATTERN, "$1<redacted>@");
+  redacted = redacted.replace(
+    URL_USERINFO_PATTERN,
+    (match: string, scheme: string, separator?: string) =>
+      separator === undefined
+        ? match
+        : `${scheme}${separator}<redacted>:<redacted>@`,
+  );
+  redacted = redacted.replace(
+    URL_USERINFO_BARE_PATTERN,
+    (match: string, scheme: string, separator?: string) =>
+      separator === undefined ? match : `${scheme}${separator}<redacted>@`,
+  );
   redacted = redacted.replace(
     SECRET_INLINE_PATTERN,
     (_match, key: string, separator: string, value: string) => {
@@ -343,6 +390,15 @@ export function redactText(text: string): string {
     "mdb_sa_sk_<redacted>",
   );
   redacted = redacted.replace(API_KEY_PATTERN, "sk-<redacted>");
+  redacted = redacted.replace(
+    UNREACHABLE_USERINFO_URL_PATTERN,
+    (match: string, afterColon?: string, tail?: string) =>
+      afterColon !== undefined &&
+      tail !== undefined &&
+      isUnreachableUserinfo(afterColon, tail)
+        ? "<redacted-url>"
+        : match,
+  );
   return redacted;
 }
 

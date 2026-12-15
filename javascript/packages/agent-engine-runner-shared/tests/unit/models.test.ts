@@ -39,6 +39,7 @@ import {
   serializeInvokeLLMRequestArguments,
   ToolExecuteRequestSchema,
   ToolPodExecuteRequestSchema,
+  ToolPodExecuteResponseSchema,
   ToolResultRequestSchema,
 } from "../../src/index.js";
 
@@ -668,5 +669,50 @@ describe("ensureUtc", () => {
     };
     const step = executionStepFromLogDoc(doc);
     expect(step.timestamp).toBeInstanceOf(Date);
+  });
+});
+
+describe("delegated credential binding and auth outcome", () => {
+  const base = {
+    execution_id: "e",
+    session_id: "s",
+    tool_name: "t",
+    arguments: {},
+  };
+
+  test("ToolPodExecuteRequest keeps authorization resource and generation", () => {
+    const req = ToolPodExecuteRequestSchema.parse({
+      ...base,
+      authorization: {
+        token: "x",
+        resource: "https://mcp.example.com/mcp",
+        generation: 3,
+      },
+    });
+    expect(req.authorization?.resource).toBe("https://mcp.example.com/mcp");
+    expect(req.authorization?.generation).toBe(3);
+  });
+
+  test("ToolPodExecuteRequest authorization without resource or generation still parses", () => {
+    const req = ToolPodExecuteRequestSchema.parse({
+      ...base,
+      authorization: { token: "x" },
+    });
+    expect(req.authorization?.resource).toBeUndefined();
+    expect(req.authorization?.generation).toBeUndefined();
+  });
+
+  test("ToolPodExecuteResponse round-trips auth_outcome and parses without it", () => {
+    const res = ToolPodExecuteResponseSchema.parse({
+      status: "error",
+      auth_outcome: { kind: "needs_scope", scopes: ["repo:write"] },
+    });
+    expect(res.auth_outcome).toEqual({
+      kind: "needs_scope",
+      scopes: ["repo:write"],
+    });
+    expect(
+      ToolPodExecuteResponseSchema.parse({ status: "error" }).auth_outcome,
+    ).toBeUndefined();
   });
 });

@@ -1283,33 +1283,35 @@ export class ToolServer extends BaseServer {
       // produces would be a second copy of it. Usually a no-op after startup;
       // keep any registry load inside the request's credential isolation, as
       // with model execution below.
-      const chunks = await runAsCallerRecordedConversation(() =>
-        runWithExecutionContext(
-          {
-            executionId: request.execution_id ?? "",
-            wrapper: null,
-            oeUrl: "",
-            traceId: request.platform_trace_id,
-          },
-          () =>
-            this.withCredentialIsolation(async () => {
-              const invokeArgs = request.arguments;
-              const llm = await this.resolveLlmForRequest(
-                invokeArgs.llm_id,
-                invokeArgs.tools as unknown[],
-                invokeArgs.tool_choice,
-              );
-              const collected: LLMStreamChunk[] = [];
-              for await (const chunk of this.streamLlmChunks(
-                request,
-                signal,
-                llm,
-              )) {
-                collected.push(chunk);
-              }
-              return collected;
-            }),
-        ),
+      const chunks = await runAsCallerRecordedConversation(
+        () =>
+          runWithExecutionContext(
+            {
+              executionId: request.execution_id ?? "",
+              wrapper: null,
+              oeUrl: "",
+              traceId: request.platform_trace_id,
+            },
+            () =>
+              this.withCredentialIsolation(async () => {
+                const invokeArgs = request.arguments;
+                const llm = await this.resolveLlmForRequest(
+                  invokeArgs.llm_id,
+                  invokeArgs.tools as unknown[],
+                  invokeArgs.tool_choice,
+                );
+                const collected: LLMStreamChunk[] = [];
+                for await (const chunk of this.streamLlmChunks(
+                  request,
+                  signal,
+                  llm,
+                )) {
+                  collected.push(chunk);
+                }
+                return collected;
+              }),
+          ),
+        request.pii_masked === true,
       );
       const llmResponse = SecureLLMProxy.responseFromStreamChunks(chunks);
       const durationMs = performance.now() - startTime;
@@ -1473,8 +1475,9 @@ export class ToolServer extends BaseServer {
         // Each step runs the model span inside the request's context, which the
         // caller-recorded marker scopes: the agent's own span holds this
         // prompt, so the tool-pod copy is dropped.
-        const step = await runAsCallerRecordedConversation(() =>
-          runWithExecutionContext(ctx, () => gen.next()),
+        const step = await runAsCallerRecordedConversation(
+          () => runWithExecutionContext(ctx, () => gen.next()),
+          request.pii_masked === true,
         );
         if (step.done) {
           return;

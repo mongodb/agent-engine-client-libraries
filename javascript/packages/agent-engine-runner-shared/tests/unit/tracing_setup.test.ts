@@ -25,10 +25,26 @@ const mocks = vi.hoisted(() => ({
 
 const mongo = vi.hoisted(() => ({ ctorArgs: [] as unknown[][] }));
 
+const intakeConstructions = vi.hoisted(() => ({ urls: [] as string[] }));
+
 vi.mock("../../src/logger.js", () => ({
   getLogger: () => mocks.logger,
   setupLogging: vi.fn(),
 }));
+
+vi.mock("../../src/tracing/exporters.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof TracingExporters>();
+  class RecordingOtlpIntakeSpanExporter extends actual.OtlpIntakeSpanExporter {
+    constructor(url: string) {
+      intakeConstructions.urls.push(url);
+      super(url);
+    }
+  }
+  return {
+    ...actual,
+    OtlpIntakeSpanExporter: RecordingOtlpIntakeSpanExporter,
+  };
+});
 
 vi.mock("mongodb", () => ({
   MongoClient: function (...args: unknown[]) {
@@ -38,6 +54,7 @@ vi.mock("mongodb", () => ({
 }));
 
 import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import type * as TracingExporters from "../../src/tracing/exporters.js";
 
 import {
   setupTracing,
@@ -49,16 +66,48 @@ import {
   scrubCredentials,
   TenantRuntime,
 } from "../../src/index.js";
-import { forceFlushTracing } from "../../src/tracing/setup.js";
+import {
+  appendOTLPTracesPath,
+  forceFlushTracing,
+} from "../../src/tracing/setup.js";
+import { closeAllTLSAgents } from "../../src/tls_client.js";
 
 const URI = "mongodb://user:pass@host:27017";
 const NO_DESTINATION_WARNING =
   "Tracing: no trace destination configured (OE_URL unset, no OTLP endpoint)";
+const OTLP_SETUP_FAILED_WARNING =
+  "Failed to set up OTLP exporter — OTLP export disabled, platform tracing unaffected";
+const PEM = "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----\n";
 
 function noDestinationWarnings(): unknown[][] {
   return mocks.logger.warn.mock.calls.filter(
     (call) => call[0] === NO_DESTINATION_WARNING,
   );
+}
+
+function otlpSetupWarnings(): unknown[][] {
+  return mocks.logger.warn.mock.calls.filter(
+    (call) => call[1] === OTLP_SETUP_FAILED_WARNING,
+  );
+}
+
+function mountTLSPEM(): void {
+  process.env["TLS_CERT_PEM"] = PEM;
+  process.env["TLS_KEY_PEM"] = PEM;
+  process.env["TLS_CA_CERT_PEM"] = PEM;
+}
+
+function clearTLSEnv(): void {
+  for (const key of [
+    "TLS_CERT_PATH",
+    "TLS_KEY_PATH",
+    "TLS_CA_CERT_PATH",
+    "TLS_CERT_PEM",
+    "TLS_KEY_PEM",
+    "TLS_CA_CERT_PEM",
+  ]) {
+    delete process.env[key];
+  }
 }
 
 describe("scrubCredentials", () => {
@@ -173,11 +222,53 @@ describe("scrubCredentials", () => {
   });
 });
 
+describe("appendOTLPTracesPath", () => {
+  test("appends the signal path to a bare base URL", () => {
+    expect(appendOTLPTracesPath("https://collector.example")).toBe(
+      "https://collector.example/v1/traces",
+    );
+    expect(appendOTLPTracesPath("http://collector.internal:4318/")).toBe(
+      "http://collector.internal:4318/v1/traces",
+    );
+  });
+
+  test("keeps a base path and a query string intact", () => {
+    expect(appendOTLPTracesPath("https://collector.example/otlp")).toBe(
+      "https://collector.example/otlp/v1/traces",
+    );
+    expect(appendOTLPTracesPath("https://collector.example?token=x")).toBe(
+      "https://collector.example/v1/traces?token=x",
+    );
+    expect(
+      appendOTLPTracesPath("https://collector.example/otlp/?token=x"),
+    ).toBe("https://collector.example/otlp/v1/traces?token=x");
+  });
+
+  test("leaves a base that already ends in the signal path alone", () => {
+    expect(appendOTLPTracesPath("https://collector.example/v1/traces")).toBe(
+      "https://collector.example/v1/traces",
+    );
+    expect(
+      appendOTLPTracesPath("https://collector.example/v1/traces?token=x"),
+    ).toBe("https://collector.example/v1/traces?token=x");
+  });
+
+  test("does not trim a trailing slash that belongs to a query value", () => {
+    expect(appendOTLPTracesPath("https://collector.example?token=abc/")).toBe(
+      "https://collector.example/v1/traces?token=abc/",
+    );
+    expect(
+      appendOTLPTracesPath("https://collector.example/v1/traces?token=abc/"),
+    ).toBe("https://collector.example/v1/traces?token=abc/");
+  });
+});
+
 describe("tracing setup", () => {
   beforeEach(() => {
     for (const k of ["info", "error", "warn", "debug"] as const)
       mocks.logger[k].mockClear();
     mongo.ctorArgs.length = 0;
+    intakeConstructions.urls.length = 0;
   });
 
   afterEach(async () => {
@@ -185,6 +276,8 @@ describe("tracing setup", () => {
     trace.disable();
     propagation.disable();
     resetHooks();
+    clearTLSEnv();
+    closeAllTLSAgents();
     delete process.env["AGENTIC_OBSERVABILITY_DIR"];
     delete process.env["OE_URL"];
     delete process.env["MONGODB_URI"];
@@ -294,6 +387,114 @@ describe("tracing setup", () => {
     ).resolves.toBeUndefined();
 
     expect(tracingStatus()).toEqual({ platform_exporter: "attached" });
+  });
+
+  test("exports through the intake exporter only for the OE host", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://oe:4319/v1/traces";
+    mountTLSPEM();
+
+    await setupTracing({ serviceName: "svc-intake-host" });
+
+    expect(intakeConstructions.urls).toEqual(["https://oe:4319/v1/traces"]);
+    expect(otlpSetupWarnings()).toHaveLength(0);
+  });
+
+  test("a tenant-declared https collector keeps the stock exporter", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://otlp.example.com/v1/traces";
+    mountTLSPEM();
+
+    await setupTracing({ serviceName: "svc-tenant-collector" });
+
+    expect(intakeConstructions.urls).toEqual([]);
+    expect(otlpSetupWarnings()).toHaveLength(0);
+  });
+
+  test("a non-intake https collector needs no project material", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://otlp.example.com/v1/traces";
+
+    await setupTracing({ serviceName: "svc-tenant-collector-no-material" });
+
+    expect(intakeConstructions.urls).toEqual([]);
+    expect(otlpSetupWarnings()).toHaveLength(0);
+  });
+
+  test("the intake host fails closed without mounted material", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://oe:4319/v1/traces";
+
+    await setupTracing({ serviceName: "svc-intake-no-material" });
+
+    expect(intakeConstructions.urls).toEqual(["https://oe:4319/v1/traces"]);
+    expect(otlpSetupWarnings()).toEqual([
+      [
+        expect.objectContaining({
+          err: expect.stringContaining("fail-closed"),
+        }),
+        OTLP_SETUP_FAILED_WARNING,
+      ],
+    ]);
+  });
+
+  test("the intake host fails closed on partial material", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://oe:4319/v1/traces";
+    process.env["TLS_CA_CERT_PEM"] = PEM;
+
+    await setupTracing({ serviceName: "svc-intake-partial-material" });
+
+    expect(intakeConstructions.urls).toEqual(["https://oe:4319/v1/traces"]);
+    expect(otlpSetupWarnings()).toEqual([
+      [
+        expect.objectContaining({
+          err: expect.stringContaining("fail-closed"),
+        }),
+        OTLP_SETUP_FAILED_WARNING,
+      ],
+    ]);
+  });
+
+  test("an https endpoint with OE_URL unset keeps the stock exporter", async () => {
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "https://oe:4319/v1/traces";
+
+    await setupTracing({ serviceName: "svc-no-oe-url" });
+
+    expect(intakeConstructions.urls).toEqual([]);
+    expect(otlpSetupWarnings()).toHaveLength(0);
+  });
+
+  test("an http endpoint keeps the stock exporter even on the OE host", async () => {
+    process.env["OE_URL"] = "http://oe:8000";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "http://oe:4318/v1/traces";
+
+    await setupTracing({ serviceName: "svc-http-intake-host" });
+
+    expect(intakeConstructions.urls).toEqual([]);
+    expect(otlpSetupWarnings()).toHaveLength(0);
+  });
+
+  test("an uppercase https scheme on the intake host takes the fail-closed branch", async () => {
+    process.env["OE_URL"] = "https://oe:8443";
+    process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] =
+      "HTTPS://oe:4319/v1/traces";
+
+    await setupTracing({ serviceName: "svc-uppercase-https" });
+
+    expect(mocks.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.stringContaining("fail-closed"),
+      }),
+      "Failed to set up OTLP exporter — OTLP export disabled, platform tracing unaffected",
+    );
   });
 
   test("registers an async context manager so startActiveSpan nests", async () => {

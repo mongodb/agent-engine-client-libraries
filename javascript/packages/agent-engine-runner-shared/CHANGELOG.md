@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `isPlatformIntakeURL(url)`: whether an OTLP endpoint is the platform's intake,
+  decided by comparing its host to the platform-stamped `OE_URL` host.
 - `encodeToolFailure` and `decodeToolFailure`: a framework adapter can keep a
   tool call's failure in its own checkpoint and rethrow it later, in this
   process or another, with the same error type and fields.
@@ -28,6 +30,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bindings, and exposes the shared AER and Tool Pod runtime views.
 
 ### Changed
+- **Breaking:** the runner server no longer serves its workload port over
+  plaintext by default. A boot that the platform stamps with
+  `AGENTIC_WORKLOAD_MTLS_SERVING=1` serves mutual TLS from the mounted
+  `TLS_*` material and fails to start without it. Any other boot fails to start
+  unless the platform marks it a oneshot workload or it sets
+  `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1`. With
+  `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1` and no `TLS_*` variable, the
+  server serves plaintext. With `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1`
+  and any `TLS_*` variable, it needs complete material and serves mutual TLS.
+  Set `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1` only for local development.
+  The platform never sets it.
+- **Breaking:** an `https` OTLP endpoint on the platform intake host (the host
+  in `OE_URL`) now exports through the platform mTLS intake exporter: the
+  runner presents its workload leaf and verifies the endpoint against the
+  project CA. Any other `https` endpoint, such as a tenant-declared collector,
+  keeps the stock exporter and the system trust store and receives no project
+  material. The intake with no mounted TLS material disables OTLP export (one
+  warning) instead of sending with no client certificate. `http` endpoints
+  keep the stock exporter.
+- The AER sends the per-turn execution token it receives on `/execute` back
+  to its Orchestration Engine on every call, including heartbeats, callback
+  redelivery, and the session-finish request. It never sends the token to any
+  other host. A caller-supplied header or custom header with the reserved name
+  is dropped, and a dispatch without a token behaves as before. A request
+  that carries the token does not follow redirects; the 3xx is returned.
 - **Breaking:** the package now requires Node.js 24.22.3 or later. `engines.node`
   was `>=24`, so a consumer on an earlier 24.x installed it and ran the Brotli
   decoder from before the CVE-2026-111497 fix. npm reports the new floor as
@@ -81,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `platform_exporter`.
 
 ### Fixed
+- Error reports now mask a URL whose password contains a `/` before an `@`, such as
+  `https://user:pa/ss@host` or `https://user:pass/@host`. The credentials
+  stayed in the reported text before.
 - Agent spans now reach the customer trace export destination. The OTLP leg
   sent traces as OTLP/JSON, which the orchestration engine's trace intake
   rejects; it now sends OTLP/protobuf, matching the Python runner.

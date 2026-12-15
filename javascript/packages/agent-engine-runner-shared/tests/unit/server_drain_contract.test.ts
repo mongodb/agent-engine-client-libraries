@@ -14,6 +14,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { ToolServer } from "../../src/server/tool.js";
 import type { ITenantRuntime } from "../../src/server/base.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 interface ContractCase {
   name: string;

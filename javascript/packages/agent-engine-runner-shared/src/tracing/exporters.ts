@@ -7,6 +7,7 @@ import {
 } from "@opentelemetry/otlp-transformer";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 
+import { redactText } from "../error_reporting.js";
 import { getLogger } from "../logger.js";
 import { fetchPlatform, getFetchOptionsWithTLS } from "../tls_client.js";
 
@@ -155,6 +156,253 @@ function withAttributes(
 }
 
 /**
+ * Span exporter that POSTs OTLP/HTTP-protobuf batches to a configured intake
+ * endpoint with mutual TLS.
+ *
+ * The stock `OTLPTraceExporter` can carry a client certificate through its
+ * `httpAgentOptions`, but it builds the agent once per process, so a rotated
+ * file-mounted leaf is not picked up without a restart. It also treats a 413
+ * as terminal and logs a `partial_success` message without a dropped-span
+ * count. This exporter re-reads the TLS material on each attempt, splits a
+ * 413 batch, and reports rejected and dropped spans through a redacted
+ * counter. The guest presents its workload-identity leaf and verifies the
+ * intake's certificate against the same project CA. An http endpoint (the
+ * local `agentengine dev` path, where nothing in the stack holds
+ * certificates) must not use this exporter — `getFetchOptionsWithTLS` fails
+ * closed on https without mounted material, so construction fails and the
+ * caller degrades to its no-OTLP path rather than sending unauthenticated.
+ *
+ * Delivery keeps the stock exporter's bounded-retry behavior: a batch is
+ * retried on transport errors and retryable statuses (429/502/503/504) within
+ * one export deadline, honoring `Retry-After`, because `BatchSpanProcessor`
+ * does not requeue a failed export. A terminal status, a malformed batch, or
+ * an OTLP partial rejection ends the attempt (a partial rejection is reported,
+ * never retried). A 413 splits the batch, because the intake limit rejects a
+ * size, not the spans in it.
+ */
+export class OtlpIntakeSpanExporter implements SpanExporter {
+  private readonly url: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly tlsOptions: (url: string) => RequestInit | undefined;
+  private readonly serializer: ISerializer<
+    ReadableSpan[],
+    IExportTraceServiceResponse
+  >;
+  private readonly headers: Record<string, string>;
+  private readonly exportTimeoutMillis: number;
+  private readonly sleep: (millis: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly pendingExports = new Set<Promise<unknown>>();
+  private droppedSpansCount = 0;
+
+  constructor(endpoint: string, options: OtlpIntakeSpanExporterOptions = {}) {
+    this.url = endpoint;
+    this.tlsOptions = options.tlsOptions ?? getFetchOptionsWithTLS;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.tlsOptions(this.url);
+    this.headers = {
+      ...parseOTLPExportHeaders(),
+      "content-type": OTLP_PROTOBUF_CONTENT_TYPE,
+    };
+    this.serializer = options.serializer ?? ProtobufTraceSerializer;
+    this.exportTimeoutMillis =
+      options.exportTimeoutMillis ?? OTLP_INTAKE_EXPORT_TIMEOUT_MILLIS;
+    this.sleep = options.sleep ?? defaultSleepMillis;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  /** Spans the intake rejected in a `partial_success` response or dropped as oversized. */
+  get droppedSpans(): number {
+    return this.droppedSpansCount;
+  }
+
+  export(
+    spans: ReadableSpan[],
+    resultCallback: (result: ExportResult) => void,
+  ): void {
+    if (spans.length === 0) {
+      resultCallback({ code: EXPORT_SUCCESS });
+      return;
+    }
+    const pending = this.exportSpans(spans).then(
+      (ok) => resultCallback({ code: ok ? EXPORT_SUCCESS : EXPORT_FAILED }),
+      (err: Error) => {
+        logger.error({ err: err.message }, "OTLP intake export failed");
+        resultCallback({ code: EXPORT_FAILED, error: err });
+      },
+    );
+    this.pendingExports.add(pending);
+    void pending
+      .finally(() => this.pendingExports.delete(pending))
+      .catch(() => {});
+  }
+
+  async forceFlush(): Promise<void> {
+    while (this.pendingExports.size > 0) {
+      await Promise.allSettled([...this.pendingExports]);
+    }
+  }
+
+  shutdown(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  private async exportSpans(spans: ReadableSpan[]): Promise<boolean> {
+    const deadline = this.now() + this.exportTimeoutMillis;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      this.exportTimeoutMillis,
+    );
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      return await this.exportChunk(spans, deadline, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async exportChunk(
+    chunk: ReadableSpan[],
+    deadline: number,
+    overallSignal: AbortSignal,
+  ): Promise<boolean> {
+    const body = this.serializer.serializeRequest(chunk) ?? new Uint8Array(0);
+    let attempt = 0;
+    for (;;) {
+      attempt += 1;
+      if (deadline - this.now() <= 0) {
+        logger.error("OTLP intake export deadline exceeded");
+        return false;
+      }
+      let response: Response;
+      try {
+        response = await fetchPlatform(
+          this.url,
+          {
+            method: "POST",
+            headers: this.headers,
+            body: body as unknown as BodyInit,
+            signal: overallSignal,
+            redirect: "error",
+            ...(this.tlsOptions(this.url) ?? {}),
+          },
+          this.fetchImpl,
+        );
+      } catch (err) {
+        if (overallSignal.aborted || this.now() >= deadline) {
+          logger.error("OTLP intake export deadline exceeded");
+          return false;
+        }
+        if (!(await this.backoff(attempt, deadline))) {
+          logger.error(
+            { err: transportErrorForLog(err, Object.keys(this.headers)) },
+            "OTLP intake export transport error",
+          );
+          return false;
+        }
+        continue;
+      }
+
+      if (response.status >= 200 && response.status < 300) {
+        await this.reportPartialSuccess(response);
+        return true;
+      }
+      if (response.status === 413) {
+        await cancelResponseBody(response);
+        return this.splitAndRetry(chunk, deadline, overallSignal);
+      }
+      if (OTLP_INTAKE_RETRYABLE_STATUS.has(response.status)) {
+        const retryAfter = retryAfterSeconds(
+          response.headers.get("Retry-After"),
+        );
+        await cancelResponseBody(response);
+        if (!(await this.backoff(attempt, deadline, retryAfter))) {
+          logger.error(
+            { status: response.status, attempts: attempt },
+            "OTLP intake refused span export",
+          );
+          return false;
+        }
+        continue;
+      }
+
+      await cancelResponseBody(response);
+      logger.error(
+        { status: response.status },
+        "OTLP intake refused span export",
+      );
+      return false;
+    }
+  }
+
+  private async splitAndRetry(
+    chunk: ReadableSpan[],
+    deadline: number,
+    overallSignal: AbortSignal,
+  ): Promise<boolean> {
+    if (chunk.length <= 1) {
+      this.droppedSpansCount += 1;
+      logger.warn("OTLP intake refused a span larger than the request limit");
+      return false;
+    }
+    const mid = Math.floor(chunk.length / 2);
+    let ok = true;
+    for (const half of [chunk.slice(0, mid), chunk.slice(mid)]) {
+      if (!(await this.exportChunk(half, deadline, overallSignal))) ok = false;
+    }
+    return ok;
+  }
+
+  private async backoff(
+    attempt: number,
+    deadline: number,
+    retryAfterSecondsValue?: number,
+  ): Promise<boolean> {
+    let delayMillis: number;
+    if (retryAfterSecondsValue !== undefined) {
+      delayMillis = retryAfterSecondsValue * 1000;
+    } else {
+      delayMillis = Math.min(
+        OTLP_INTAKE_BACKOFF_MAX_MILLIS,
+        OTLP_INTAKE_BACKOFF_BASE_MILLIS * 2 ** (attempt - 1),
+      );
+      delayMillis *= 0.5 + Math.random() * 0.5;
+    }
+    if (delayMillis >= deadline - this.now()) return false;
+    await this.sleep(delayMillis);
+    return true;
+  }
+
+  private async reportPartialSuccess(response: Response): Promise<void> {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch {
+      return;
+    }
+    if (bytes.byteLength === 0) return;
+    try {
+      const parsed = this.serializer.deserializeResponse(bytes);
+      const rejected = Number(parsed.partialSuccess?.rejectedSpans ?? 0);
+      if (rejected > 0) {
+        this.droppedSpansCount += rejected;
+        const message = parsed.partialSuccess?.errorMessage;
+        logger.warn(
+          {
+            rejected,
+            message: message === undefined ? undefined : redactText(message),
+          },
+          `OTLP intake rejected ${rejected} span(s)`,
+        );
+      }
+    } catch {
+      return;
+    }
+  }
+}
+
+/**
  * Wraps an OTLP `SpanExporter`, enforcing `AGENTIC_PLATFORM_OTEL_CONTENT_CAPTURE`.
  * Redaction failures fail closed: a batch that can't be safely redacted is
  * dropped rather than forwarded unredacted, matching the metadata-only
@@ -272,6 +520,103 @@ export class ContentPolicyOTLPSpanExporter implements SpanExporter {
 
 const PLATFORM_TRACE_INGEST_PATH = "/internal/traces";
 const OTLP_PROTOBUF_CONTENT_TYPE = "application/x-protobuf";
+
+const OTLP_INTAKE_EXPORT_TIMEOUT_MILLIS = 3000;
+
+const OTLP_INTAKE_RETRYABLE_STATUS: ReadonlySet<number> = new Set([
+  429, 502, 503, 504,
+]);
+
+const OTLP_INTAKE_BACKOFF_BASE_MILLIS = 250;
+const OTLP_INTAKE_BACKOFF_MAX_MILLIS = 1000;
+
+const OTLP_HEADERS_ENV = "OTEL_EXPORTER_OTLP_HEADERS";
+const OTLP_TRACES_HEADERS_ENV = "OTEL_EXPORTER_OTLP_TRACES_HEADERS";
+
+/**
+ * Export headers from the OTel environment, the ones the stock
+ * `OTLPTraceExporter` sent before this exporter replaced it: the
+ * traces-specific variable over the generic one, key by key. A collector that
+ * authenticates by header rejects every batch without them.
+ *
+ * Each variable is a comma-separated list of percent-encoded `key=value`
+ * pairs. A list that cannot be parsed throws, because dropping a header the
+ * operator configured would export unauthenticated; tracer setup fails closed
+ * on the construction error. The error text never repeats the pair, which may
+ * carry a credential.
+ */
+export function parseOTLPExportHeaders(
+  env: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  return {
+    ...parseOTLPHeaderList(env[OTLP_HEADERS_ENV]),
+    ...parseOTLPHeaderList(env[OTLP_TRACES_HEADERS_ENV]),
+  };
+}
+
+function parseOTLPHeaderList(raw: string | undefined): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (!raw) return headers;
+  for (const entry of raw.split(",")) {
+    if (!entry.trim()) continue;
+    const separator = entry.indexOf("=");
+    if (separator <= 0 || !entry.slice(0, separator).trim()) {
+      throw new Error(
+        "Invalid OTLP export headers: expected a comma-separated list of key=value pairs",
+      );
+    }
+    const name = decodeOTLPHeaderComponent(entry.slice(0, separator).trim());
+    headers[name.toLowerCase()] = decodeOTLPHeaderComponent(
+      entry.slice(separator + 1).trim(),
+    );
+  }
+  return headers;
+}
+
+function decodeOTLPHeaderComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export interface OtlpIntakeSpanExporterOptions {
+  fetchImpl?: typeof fetch;
+  tlsOptions?: (url: string) => RequestInit | undefined;
+  serializer?: ISerializer<ReadableSpan[], IExportTraceServiceResponse>;
+  exportTimeoutMillis?: number;
+  sleep?: (millis: number) => Promise<void>;
+  now?: () => number;
+}
+
+function defaultSleepMillis(millis: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, millis);
+    if (typeof timer.unref === "function") timer.unref();
+  });
+}
+
+async function cancelResponseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    return;
+  }
+}
+
+const HEADER_VALUE_ERROR_PATTERN = /invalid header value/i;
+
+function transportErrorForLog(
+  err: unknown,
+  headerNames: readonly string[],
+): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!HEADER_VALUE_ERROR_PATTERN.test(message)) return redactText(message);
+  return `fetch rejected a configured export header (names: ${
+    headerNames.join(", ") || "none"
+  }); header value not logged`;
+}
 
 const DEFAULT_PLATFORM_MAX_REQUEST_BYTES = 8 << 20;
 

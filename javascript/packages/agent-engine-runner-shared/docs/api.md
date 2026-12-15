@@ -98,6 +98,7 @@
     - [toLangchainDict()](#api-tolangchaindict-1)
   - [MaterializeError](#api-materializeerror)
   - [MCPConfigError](#api-mcpconfigerror)
+  - [McpLockError](#api-mcplockerror)
   - [MCPToolError](#api-mcptoolerror)
   - [Metrics](#api-metrics)
     - [getAll()](#api-getall)
@@ -187,6 +188,7 @@
   - [ConnectorToolSchema](#api-connectortoolschema)
   - [ConnectorTransportRequest](#api-connectortransportrequest)
   - [ConnectorTransportResponse](#api-connectortransportresponse)
+  - [DiscoveredTool](#api-discoveredtool)
   - [ExecutionStore](#api-executionstore)
   - [ExtractedUsage](#api-extractedusage)
   - [GraphBuilderLike](#api-graphbuilderlike)
@@ -209,6 +211,9 @@
     - [usesPerInvocationBuild()?](#api-usesperinvocationbuild-2)
     - [warmUpAgent()?](#api-warmupagent-1)
   - [LatencyStatsJson](#api-latencystatsjson)
+  - [McpLock](#api-mcplock)
+  - [McpLockServer](#api-mcplockserver)
+  - [McpLockTool](#api-mcplocktool)
   - [MCPToolBinding](#api-mcptoolbinding)
   - [MCPToolResult](#api-mcptoolresult)
   - [Message](#api-message)
@@ -320,6 +325,7 @@
   - [ToolDefinitions](#api-tooldefinitions)
   - [ToolExecuteRequest](#api-toolexecuterequest)
   - [ToolExecuteResponse](#api-toolexecuteresponse)
+  - [ToolPodAuthOutcome](#api-toolpodauthoutcome)
   - [ToolPodExecuteRequest](#api-toolpodexecuterequest)
   - [ToolPodExecuteResponse](#api-toolpodexecuteresponse)
   - [ToolResponseFormat](#api-toolresponseformat)
@@ -415,7 +421,10 @@
   - [LLMPodInvokeResponseSchema](#api-llmpodinvokeresponseschema)
   - [LLMPodStreamEventSchema](#api-llmpodstreameventschema)
   - [LLMResultSchema](#api-llmresultschema)
+  - [LOCK\_FILE\_NAME](#api-lock_file_name)
+  - [LOCK\_VERSION](#api-lock_version)
   - [MAX\_ERROR\_ENVELOPE\_BYTES](#api-max_error_envelope_bytes)
+  - [MAX\_LOCK\_BYTES](#api-max_lock_bytes)
   - [MAX\_REDIRECTS](#api-max_redirects)
   - [MAX\_RESPONSE\_BYTES](#api-max_response_bytes)
   - [MAX\_RETRIES](#api-max_retries)
@@ -459,6 +468,7 @@
   - [ToolDefinitionsSchema](#api-tooldefinitionsschema)
   - [ToolExecuteRequestSchema](#api-toolexecuterequestschema)
   - [ToolExecuteResponseSchema](#api-toolexecuteresponseschema)
+  - [ToolPodAuthOutcomeSchema](#api-toolpodauthoutcomeschema)
   - [ToolPodExecuteRequestSchema](#api-toolpodexecuterequestschema)
   - [ToolPodExecuteResponseSchema](#api-toolpodexecuteresponseschema)
   - [ToolResultRequestSchema](#api-toolresultrequestschema)
@@ -482,6 +492,7 @@
   - [appliesToStage()](#api-appliestostage)
   - [attemptStartRequestFromExecute()](#api-attemptstartrequestfromexecute)
   - [authHeaderNames()](#api-authheadernames)
+  - [bindMcpTools()](#api-bindmcptools)
   - [boundText()](#api-boundtext)
   - [buildActivityCommand()](#api-buildactivitycommand)
   - [callMcpTool()](#api-callmcptool)
@@ -581,10 +592,12 @@
   - [isGuardrailReviewWait()](#api-isguardrailreviewwait)
   - [isLlmCredentialRejection()](#api-isllmcredentialrejection)
   - [isPlatformEnvVar()](#api-isplatformenvvar)
+  - [isPlatformIntakeURL()](#api-isplatformintakeurl)
   - [isRecord()](#api-isrecord)
   - [isRetryableError()](#api-isretryableerror)
   - [isSessionFinishRequested()](#api-issessionfinishrequested)
   - [jsonSafeMetadata()](#api-jsonsafemetadata)
+  - [loadMcpLock()](#api-loadmcplock)
   - [loadRuntimeAgentConfig()](#api-loadruntimeagentconfig)
   - [loadToolDefs()](#api-loadtooldefs)
   - [logCachedResult()](#api-logcachedresult)
@@ -619,10 +632,12 @@
   - [noteGuardrailReviewWait()](#api-noteguardrailreviewwait)
   - [observedActivityPositions()](#api-observedactivitypositions)
   - [oeStreamRetryDelayMs()](#api-oestreamretrydelayms)
+  - [parseMcpLock()](#api-parsemcplock)
   - [preallocateActivityOrdinals()](#api-preallocateactivityordinals)
   - [preallocateChildOperationOrdinals()](#api-preallocatechildoperationordinals)
   - [projectScopingRequired()](#api-projectscopingrequired)
   - [quotePathSegment()](#api-quotepathsegment)
+  - [reconcileMcpTools()](#api-reconcilemcptools)
   - [recordCurrentMemoryMetadata()](#api-recordcurrentmemorymetadata)
   - [recordInterruptedActivity()](#api-recordinterruptedactivity)
   - [recordLatency()](#api-recordlatency-1)
@@ -1124,7 +1139,7 @@ BaseServer.constructor
 | :------ | :------ | :------ | :------ | :------ |
 | <a id="api-property-app"></a> `app` | `protected` | \| `FastifyInstance`\<`RawServerDefault`, `IncomingMessage`, `ServerResponse`\<`IncomingMessage`\>, `FastifyBaseLogger`, `FastifyTypeProviderDefault`\> \| `null` | `null` | `BaseServer.app` |
 | <a id="api-property-ownercallbackurl"></a> `ownerCallbackUrl` | `public` | `Map`\<`string`, `string`\> | `undefined` | - |
-| <a id="api-property-pendingsessionfinish"></a> `pendingSessionFinish` | `public` | `Map`\<`string`, \{ `attempt_fence?`: `number`; `attempt_id?`: `string`; `error?`: `string`; `execution_id`: `string`; `interrupts?`: `object`[]; `metadata?`: `Record`\<`string`, `unknown`\>; `result?`: `unknown`; `resume_schema?`: `Record`\<`string`, `unknown`\>; `status`: `string`; `suspend_context?`: `Record`\<`string`, `unknown`\>; `suspend_generation?`: `number`; `suspend_reason?`: `string`; \}\> | `undefined` | - |
+| <a id="api-property-pendingsessionfinish"></a> `pendingSessionFinish` | `public` | `Map`\<`string`, `PendingSessionFinish`\> | `undefined` | - |
 | <a id="api-property-runtime"></a> `runtime` | `readonly` | [`ITenantRuntime`](#api-itenantruntime) | `undefined` | `BaseServer.runtime` |
 
 #### Accessors
@@ -2414,15 +2429,20 @@ iteration and released when it completes, throws, or is closed early.
 #### Constructor
 
 ```ts
-new AttemptHeartbeat(attempt, client): AttemptHeartbeat;
+new AttemptHeartbeat(
+   attempt,
+   client,
+   credential?
+): AttemptHeartbeat;
 ```
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `attempt` | [`AttemptContext`](#api-attemptcontext) |
-| `client` | [`WorkflowClient`](#api-workflowclient) |
+| Parameter | Type | Default value |
+| :------ | :------ | :------ |
+| `attempt` | [`AttemptContext`](#api-attemptcontext) | `undefined` |
+| `client` | [`WorkflowClient`](#api-workflowclient) | `undefined` |
+| `credential` | `ExecutionCredential` \| `null` | `null` |
 
 **Returns**
 
@@ -2772,8 +2792,8 @@ useful response is surfaced. Only GET/HEAD/OPTIONS retry 429/503.
 | :------ | :------ |
 | `name` | `string` |
 | `arguments_` | `Record`\<`string`, `unknown`\> |
-| `__namedParameters` | \{ `authorization?`: \| \{ `expires_at?`: `number` \| `null`; `token`: `string`; \} \| `null`; `env?`: `Readonly`\<`Record`\<`string`, `string`\>\>; \} |
-| `__namedParameters.authorization?` | \| \{ `expires_at?`: `number` \| `null`; `token`: `string`; \} \| `null` |
+| `__namedParameters` | \{ `authorization?`: \| \{ `expires_at?`: `number` \| `null`; `generation?`: `number` \| `null`; `resource?`: `string` \| `null`; `token`: `string`; \} \| `null`; `env?`: `Readonly`\<`Record`\<`string`, `string`\>\>; \} |
+| `__namedParameters.authorization?` | \| \{ `expires_at?`: `number` \| `null`; `generation?`: `number` \| `null`; `resource?`: `string` \| `null`; `token`: `string`; \} \| `null` |
 | `__namedParameters.env?` | `Readonly`\<`Record`\<`string`, `string`\>\> |
 
 **Returns**
@@ -3283,7 +3303,7 @@ new ExternalAPICallError(
 
 **Overrides**
 
-[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-45)
+[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-46)
 
 #### Properties
 
@@ -3909,6 +3929,10 @@ Raised when remote MCP configuration cannot be resolved.
 
 - `Error`
 
+#### Extended by
+
+- [`McpLockError`](#api-mcplockerror)
+
 <a id="api-constructor-30"></a>
 
 #### Constructor
@@ -3935,6 +3959,40 @@ Error.constructor
 
 ***
 
+<a id="api-mcplockerror"></a>
+
+### McpLockError
+
+Raised when the lock is missing, unreadable, or disagrees with `agent.yaml`.
+
+#### Extends
+
+- [`MCPConfigError`](#api-mcpconfigerror)
+
+<a id="api-constructor-31"></a>
+
+#### Constructor
+
+```ts
+new McpLockError(message): McpLockError;
+```
+
+**Parameters**
+
+| Parameter | Type |
+| :------ | :------ |
+| `message` | `string` |
+
+**Returns**
+
+[`McpLockError`](#api-mcplockerror)
+
+**Overrides**
+
+[`MCPConfigError`](#api-mcpconfigerror).[`constructor`](#api-constructor-30)
+
+***
+
 <a id="api-mcptoolerror"></a>
 
 ### MCPToolError
@@ -3945,7 +4003,7 @@ Raised when a remote MCP tool returns an MCP error result or a transport failure
 
 - `Error`
 
-<a id="api-constructor-31"></a>
+<a id="api-constructor-32"></a>
 
 #### Constructor
 
@@ -3975,7 +4033,7 @@ Error.constructor
 
 ### Metrics
 
-<a id="api-constructor-32"></a>
+<a id="api-constructor-33"></a>
 
 #### Constructor
 
@@ -4072,7 +4130,7 @@ static reset(): void;
 
 - `NullExecutionCallback`
 
-<a id="api-constructor-33"></a>
+<a id="api-constructor-34"></a>
 
 #### Constructor
 
@@ -4256,7 +4314,7 @@ before the first await.
 
 - [`OperationalStepSource`](#api-operationalstepsource)
 
-<a id="api-constructor-34"></a>
+<a id="api-constructor-35"></a>
 
 #### Constructor
 
@@ -4336,7 +4394,7 @@ Contract implemented by native and future remote guardrail engines.
 
 - [`GuardrailPolicyEngine`](#api-guardrailpolicyengine)
 
-<a id="api-constructor-35"></a>
+<a id="api-constructor-36"></a>
 
 #### Constructor
 
@@ -4412,7 +4470,7 @@ without failing the rest of its batch.
 
 - `SpanExporter`
 
-<a id="api-constructor-36"></a>
+<a id="api-constructor-37"></a>
 
 #### Constructor
 
@@ -4557,7 +4615,7 @@ SpanExporter.shutdown
 
 - `Error`
 
-<a id="api-constructor-37"></a>
+<a id="api-constructor-38"></a>
 
 #### Constructor
 
@@ -4604,7 +4662,7 @@ Error.constructor
 
 - [`WorkflowClientError`](#api-workflowclienterror)
 
-<a id="api-constructor-38"></a>
+<a id="api-constructor-39"></a>
 
 #### Constructor
 
@@ -4625,7 +4683,7 @@ new ReplayedActivityFailedError(code, message): ReplayedActivityFailedError;
 
 **Overrides**
 
-[`WorkflowClientError`](#api-workflowclienterror).[`constructor`](#api-constructor-51)
+[`WorkflowClientError`](#api-workflowclienterror).[`constructor`](#api-constructor-52)
 
 #### Properties
 
@@ -4647,7 +4705,7 @@ TS getters under camelCase names; Python field names on
 `AgentFeatureConfig` are preserved verbatim so wire/log parity is
 maintained.
 
-<a id="api-constructor-39"></a>
+<a id="api-constructor-40"></a>
 
 #### Constructor
 
@@ -4755,7 +4813,7 @@ Return a feature flag value, falling back to `defaultValue` when omitted.
 
 ### SecureLLMProxy
 
-<a id="api-constructor-40"></a>
+<a id="api-constructor-41"></a>
 
 #### Constructor
 
@@ -4910,7 +4968,7 @@ Static — can be called without a proxy instance (e.g. after parallel streaming
 
 ### SecureToolWrapper
 
-<a id="api-constructor-41"></a>
+<a id="api-constructor-42"></a>
 
 #### Constructor
 
@@ -5105,7 +5163,7 @@ graph builder and starts the per-mode Fastify server.
 
 - [`ITenantRuntime`](#api-itenantruntime)
 
-<a id="api-constructor-42"></a>
+<a id="api-constructor-43"></a>
 
 #### Constructor
 
@@ -5405,7 +5463,7 @@ model call and durable step (see [SecureToolWrapper.throwIfPlatformFailed](#api-
 
 - [`ToolPlatformError`](#api-toolplatformerror)
 
-<a id="api-constructor-43"></a>
+<a id="api-constructor-44"></a>
 
 #### Constructor
 
@@ -5426,7 +5484,7 @@ new TerminalExecutionError(error, options?): TerminalExecutionError;
 
 **Overrides**
 
-[`ToolPlatformError`](#api-toolplatformerror).[`constructor`](#api-constructor-47)
+[`ToolPlatformError`](#api-toolplatformerror).[`constructor`](#api-constructor-48)
 
 #### Properties
 
@@ -5450,7 +5508,7 @@ the developer to debug governance instead of their tool.
 
 - [`ToolExecutionError`](#api-toolexecutionerror)
 
-<a id="api-constructor-44"></a>
+<a id="api-constructor-45"></a>
 
 #### Constructor
 
@@ -5478,7 +5536,7 @@ new ToolCallTimeoutError(
 
 **Overrides**
 
-[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-45)
+[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-46)
 
 #### Properties
 
@@ -5508,7 +5566,7 @@ Raised when tool execution fails.
 - [`ToolPlatformError`](#api-toolplatformerror)
 - [`ExternalAPICallError`](#api-externalapicallerror)
 
-<a id="api-constructor-45"></a>
+<a id="api-constructor-46"></a>
 
 #### Constructor
 
@@ -5553,7 +5611,7 @@ written for the model reading it.
 
 - [`ToolExecutionError`](#api-toolexecutionerror)
 
-<a id="api-constructor-46"></a>
+<a id="api-constructor-47"></a>
 
 #### Constructor
 
@@ -5574,7 +5632,7 @@ new ToolOutcomeUnknownError(error, options?): ToolOutcomeUnknownError;
 
 **Overrides**
 
-[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-45)
+[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-46)
 
 #### Properties
 
@@ -5603,7 +5661,7 @@ model call and durable step (see [SecureToolWrapper.throwIfPlatformFailed](#api-
 
 - [`TerminalExecutionError`](#api-terminalexecutionerror)
 
-<a id="api-constructor-47"></a>
+<a id="api-constructor-48"></a>
 
 #### Constructor
 
@@ -5624,7 +5682,7 @@ new ToolPlatformError(error, options?): ToolPlatformError;
 
 **Overrides**
 
-[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-45)
+[`ToolExecutionError`](#api-toolexecutionerror).[`constructor`](#api-constructor-46)
 
 #### Properties
 
@@ -5642,7 +5700,7 @@ new ToolPlatformError(error, options?): ToolPlatformError;
 
 - `BaseServer`
 
-<a id="api-constructor-48"></a>
+<a id="api-constructor-49"></a>
 
 #### Constructor
 
@@ -5918,7 +5976,7 @@ BaseServer.run
 
 - `Error`
 
-<a id="api-constructor-49"></a>
+<a id="api-constructor-50"></a>
 
 #### Constructor
 
@@ -5948,7 +6006,7 @@ Error.constructor
 
 ### WorkflowClient
 
-<a id="api-constructor-50"></a>
+<a id="api-constructor-51"></a>
 
 #### Constructor
 
@@ -6112,7 +6170,7 @@ startAttempt(request): Promise<AttemptContext | null>;
 
 - [`ReplayedActivityFailedError`](#api-replayedactivityfailederror)
 
-<a id="api-constructor-51"></a>
+<a id="api-constructor-52"></a>
 
 #### Constructor
 
@@ -6383,6 +6441,21 @@ The subset of a response the executor needs from a transport.
 
 ***
 
+<a id="api-discoveredtool"></a>
+
+### DiscoveredTool
+
+#### Properties
+
+| Property | Type |
+| :------ | :------ |
+| <a id="api-property-annotations"></a> `annotations?` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-description-3"></a> `description?` | `string` |
+| <a id="api-property-inputschema-1"></a> `inputSchema` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-name-8"></a> `name` | `string` |
+
+***
+
 <a id="api-executionstore"></a>
 
 ### ExecutionStore
@@ -6391,7 +6464,7 @@ The subset of a response the executor needs from a transport.
 
 | Property | Type | Description |
 | :------ | :------ | :------ |
-| <a id="api-property-authorization"></a> `authorization` | \| \{ `expires_at?`: `number` \| `null`; `token`: `string`; \} \| `null` | Delegated credential injected by OE for tool execution. |
+| <a id="api-property-authorization"></a> `authorization` | \| \{ `expires_at?`: `number` \| `null`; `generation?`: `number` \| `null`; `resource?`: `string` \| `null`; `token`: `string`; \} \| `null` | Delegated credential injected by OE for tool execution. |
 | <a id="api-property-customheaders-1"></a> `customHeaders` | `Record`\<`string`, `string`\> \| `null` | - |
 | <a id="api-property-emitchunk"></a> `emitChunk` | ((`event`, `data`) => `Promise`\<`void`\>) \| `null` | Request-scoped sink for in-process progress emits (`emit` / `emitStep`). The AER installs one for a journaled turn so a local tool's step is sequenced and recorded on the turn's journal like every other chunk. Null everywhere else, where progress keeps its own best-effort transport. |
 | <a id="api-property-executionid-2"></a> `executionId` | `string` \| `null` | - |
@@ -6779,6 +6852,48 @@ Explicit pre-build via the graph builder's `warmUp()`, if it has one.
 
 ***
 
+<a id="api-mcplock"></a>
+
+### McpLock
+
+#### Properties
+
+| Property | Modifier | Type |
+| :------ | :------ | :------ |
+| <a id="api-property-servers"></a> `servers` | `readonly` | `ReadonlyMap`\<`string`, [`McpLockServer`](#api-mcplockserver)\> |
+
+***
+
+<a id="api-mcplockserver"></a>
+
+### McpLockServer
+
+#### Properties
+
+| Property | Modifier | Type |
+| :------ | :------ | :------ |
+| <a id="api-property-name-9"></a> `name` | `readonly` | `string` |
+| <a id="api-property-resource"></a> `resource` | `readonly` | `string` |
+| <a id="api-property-tools-4"></a> `tools` | `readonly` | readonly [`McpLockTool`](#api-mcplocktool)[] |
+| <a id="api-property-url-2"></a> `url` | `readonly` | `string` |
+
+***
+
+<a id="api-mcplocktool"></a>
+
+### McpLockTool
+
+#### Properties
+
+| Property | Modifier | Type |
+| :------ | :------ | :------ |
+| <a id="api-property-annotations-1"></a> `annotations?` | `readonly` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-description-4"></a> `description` | `readonly` | `string` |
+| <a id="api-property-inputschema-2"></a> `inputSchema` | `readonly` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-name-10"></a> `name` | `readonly` | `string` |
+
+***
+
 <a id="api-mcptoolbinding"></a>
 
 ### MCPToolBinding
@@ -6789,9 +6904,9 @@ Discovered MCP tool bound to a configured server.
 
 | Property | Modifier | Type |
 | :------ | :------ | :------ |
-| <a id="api-property-annotations"></a> `annotations?` | `readonly` | `Record`\<`string`, `unknown`\> |
-| <a id="api-property-description-3"></a> `description` | `readonly` | `string` |
-| <a id="api-property-inputschema-1"></a> `inputSchema` | `readonly` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-annotations-2"></a> `annotations?` | `readonly` | `Record`\<`string`, `unknown`\> |
+| <a id="api-property-description-5"></a> `description` | `readonly` | `string` |
+| <a id="api-property-inputschema-3"></a> `inputSchema` | `readonly` | `Record`\<`string`, `unknown`\> |
 | <a id="api-property-sdktoolname"></a> `sdkToolName` | `readonly` | `string` |
 | <a id="api-property-serverconfig"></a> `serverConfig` | `readonly` | `object` |
 | `serverConfig.allowed_tools` | `public` | `string`[] \| `null` |
@@ -6847,7 +6962,7 @@ content blocks for multimodal content (images, documents, etc.).
 | <a id="api-property-content-3"></a> `content` | \| `string` \| ( \| \{ `text`: `string`; `type`: `"text"`; \} \| \{ `mime_type?`: `string`; `type`: `"image"`; `url`: `string`; \} \| \{ `filename?`: `string`; `mime_type?`: `string`; `type`: `"document"`; `url`: `string`; \})[] |
 | <a id="api-property-id-3"></a> `id?` | `string` |
 | <a id="api-property-iserror-1"></a> `isError?` | `boolean` |
-| <a id="api-property-name-8"></a> `name?` | `string` |
+| <a id="api-property-name-11"></a> `name?` | `string` |
 | <a id="api-property-responsemetadata-2"></a> `responseMetadata?` | `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> |
 | <a id="api-property-role"></a> `role` | `Role` |
 | <a id="api-property-toolcallid"></a> `toolCallId?` | `string` |
@@ -6861,14 +6976,15 @@ content blocks for multimodal content (images, documents, etc.).
 
 #### Properties
 
-| Property | Type |
-| :------ | :------ |
-| <a id="api-property-executionid-3"></a> `executionId` | `string` |
-| <a id="api-property-oeurl-3"></a> `oeUrl` | `string` |
-| <a id="api-property-orgid-2"></a> `orgId?` | `string` \| `null` |
-| <a id="api-property-projectid-2"></a> `projectId?` | `string` \| `null` |
-| <a id="api-property-sessionid-1"></a> `sessionId?` | `string` \| `null` |
-| <a id="api-property-userid-1"></a> `userId?` | `string` \| `null` |
+| Property | Type | Description |
+| :------ | :------ | :------ |
+| <a id="api-property-credential"></a> `credential?` | `ExecutionCredential` \| `null` | The turn's credential. Graph callbacks can fire from frames that do not carry the turn's context, and `/node/execution` is a verified route. |
+| <a id="api-property-executionid-3"></a> `executionId` | `string` | - |
+| <a id="api-property-oeurl-3"></a> `oeUrl` | `string` | - |
+| <a id="api-property-orgid-2"></a> `orgId?` | `string` \| `null` | - |
+| <a id="api-property-projectid-2"></a> `projectId?` | `string` \| `null` | - |
+| <a id="api-property-sessionid-1"></a> `sessionId?` | `string` \| `null` | - |
+| <a id="api-property-userid-1"></a> `userId?` | `string` \| `null` | - |
 
 ***
 
@@ -7050,7 +7166,7 @@ Public options for `registerAndRun`.
 
 | Property | Type | Description |
 | :------ | :------ | :------ |
-| <a id="api-property-authorization-1"></a> `authorization?` | \| \{ `expires_at?`: `number` \| `null`; `token`: `string`; \} \| `null` | - |
+| <a id="api-property-authorization-1"></a> `authorization?` | \| \{ `expires_at?`: `number` \| `null`; `generation?`: `number` \| `null`; `resource?`: `string` \| `null`; `token`: `string`; \} \| `null` | - |
 | <a id="api-property-customheaders-3"></a> `customHeaders?` | `Record`\<`string`, `string`\> \| `null` | - |
 | <a id="api-property-emitchunk-1"></a> `emitChunk?` | ((`event`, `data`) => `Promise`\<`void`\>) \| `null` | Journal-aware sink for in-process progress emits (see `ExecutionStore`). |
 | <a id="api-property-executionid-6"></a> `executionId` | `string` | - |
@@ -7143,7 +7259,7 @@ All fields are optional since chunks may contain partial data
 | <a id="api-property-args-1"></a> `args?` | `string` |
 | <a id="api-property-id-4"></a> `id?` | `string` |
 | <a id="api-property-index-1"></a> `index?` | `number` |
-| <a id="api-property-name-9"></a> `name?` | `string` |
+| <a id="api-property-name-12"></a> `name?` | `string` |
 | <a id="api-property-type-2"></a> `type?` | `string` |
 
 ***
@@ -7156,7 +7272,7 @@ All fields are optional since chunks may contain partial data
 
 | Property | Modifier | Type |
 | :------ | :------ | :------ |
-| <a id="api-property-name-10"></a> `name` | `readonly` | `string` |
+| <a id="api-property-name-13"></a> `name` | `readonly` | `string` |
 | <a id="api-property-version"></a> `version` | `readonly` | `string` |
 
 ## Type Aliases
@@ -8520,6 +8636,16 @@ type ToolExecuteResponse = z.infer<typeof ToolExecuteResponseSchema>;
 
 ***
 
+<a id="api-toolpodauthoutcome"></a>
+
+### ToolPodAuthOutcome
+
+```ts
+type ToolPodAuthOutcome = z.infer<typeof ToolPodAuthOutcomeSchema>;
+```
+
+***
+
 <a id="api-toolpodexecuterequest"></a>
 
 ### ToolPodExecuteRequest
@@ -9203,6 +9329,7 @@ const ExecuteRequestSchema: ZodObject<{
   custom_headers: ZodOptional<ZodRecord<ZodString, ZodString>>;
   durable_ack_enabled: ZodDefault<ZodBoolean>;
   execution_id: ZodString;
+  execution_token: ZodOptional<ZodNullable<ZodString>>;
   message: ZodDefault<ZodString>;
   metadata: ZodOptional<ZodRecord<ZodString, ZodUnknown>>;
   org_id: ZodOptional<ZodString>;
@@ -10209,6 +10336,7 @@ const LLMPodInvokeRequestSchema: ZodPreprocess<ZodObject<{
      }>>>>;
   }, $strip>>;
   execution_id: ZodString;
+  pii_masked: ZodOptional<ZodBoolean>;
   platform_trace_id: ZodOptional<ZodNullable<ZodString>>;
   step_number: ZodOptional<ZodNumber>;
 }, $strip>>;
@@ -10373,12 +10501,42 @@ Runtime validation schema for LLMResult wire data. `content` is the only require
 
 ***
 
+<a id="api-lock_file_name"></a>
+
+### LOCK\_FILE\_NAME
+
+```ts
+const LOCK_FILE_NAME: "mcp-tools.lock.json" = "mcp-tools.lock.json";
+```
+
+***
+
+<a id="api-lock_version"></a>
+
+### LOCK\_VERSION
+
+```ts
+const LOCK_VERSION: 1 = 1;
+```
+
+***
+
 <a id="api-max_error_envelope_bytes"></a>
 
 ### MAX\_ERROR\_ENVELOPE\_BYTES
 
 ```ts
 const MAX_ERROR_ENVELOPE_BYTES: 4096 = 4_096;
+```
+
+***
+
+<a id="api-max_lock_bytes"></a>
+
+### MAX\_LOCK\_BYTES
+
+```ts
+const MAX_LOCK_BYTES: number;
 ```
 
 ***
@@ -11116,6 +11274,8 @@ const ToolAPIErrorSchema: ZodObject<{
 ```ts
 const ToolAuthorizationSchema: ZodObject<{
   expires_at: ZodOptional<ZodNullable<ZodNumber>>;
+  generation: ZodOptional<ZodNullable<ZodNumber>>;
+  resource: ZodOptional<ZodNullable<ZodString>>;
   token: ZodString;
 }, $strip>;
 ```
@@ -11294,6 +11454,24 @@ object. Mirrors Python's `_assemble_guardrail_meta` model validator.
 
 ***
 
+<a id="api-toolpodauthoutcomeschema"></a>
+
+### ToolPodAuthOutcomeSchema
+
+```ts
+const ToolPodAuthOutcomeSchema: ZodObject<{
+  kind: ZodEnum<{
+     needs_scope: "needs_scope";
+     token_rejected: "token_rejected";
+  }>;
+  scopes: ZodOptional<ZodNullable<ZodArray<ZodString>>>;
+}, $strip>;
+```
+
+Report that the delegated credential, not the tool, caused the failure.
+
+***
+
 <a id="api-toolpodexecuterequestschema"></a>
 
 ### ToolPodExecuteRequestSchema
@@ -11303,6 +11481,8 @@ const ToolPodExecuteRequestSchema: ZodObject<{
   arguments: ZodRecord<ZodString, ZodType<JsonValue, unknown, $ZodTypeInternals<JsonValue, unknown>>>;
   authorization: ZodOptional<ZodObject<{
      expires_at: ZodOptional<ZodNullable<ZodNumber>>;
+     generation: ZodOptional<ZodNullable<ZodNumber>>;
+     resource: ZodOptional<ZodNullable<ZodString>>;
      token: ZodString;
   }, $strip>>;
   custom_headers: ZodOptional<ZodRecord<ZodString, ZodString>>;
@@ -11330,6 +11510,13 @@ Request to execute a tool in a Tool Pod.
 
 ```ts
 const ToolPodExecuteResponseSchema: ZodObject<{
+  auth_outcome: ZodOptional<ZodNullable<ZodObject<{
+     kind: ZodEnum<{
+        needs_scope: "needs_scope";
+        token_rejected: "token_rejected";
+     }>;
+     scopes: ZodOptional<ZodNullable<ZodArray<ZodString>>>;
+  }, $strip>>>;
   error: ZodOptional<ZodString>;
   kind: ZodOptional<ZodString>;
   metadata: ZodDefault<ZodRecord<ZodString, ZodUnknown>>;
@@ -11731,11 +11918,12 @@ function attemptStartRequestFromExecute(
 
 | Parameter | Type | Default value | Description |
 | :------ | :------ | :------ | :------ |
-| `request` | \{ `custom_headers?`: `Record`\<`string`, `string`\>; `durable_ack_enabled`: `boolean`; `execution_id`: `string`; `message`: `string`; `metadata?`: `Record`\<`string`, `unknown`\>; `org_id?`: `string`; `payload?`: `Record`\<`string`, `unknown`\>; `platform_api_owner_url?`: `string` \| `null`; `platform_api_url`: `string`; `platform_trace_id?`: `string` \| `null`; `previous_execution_cancelled`: `boolean`; `project_id?`: `string`; `resume`: `boolean`; `resume_data?`: `Record`\<`string`, `unknown`\>; `resume_from_step?`: `number`; `session_id?`: `string`; `stream_generation`: `number`; `stream_journal_enabled`: `boolean`; `suspend_generation?`: `number`; `user_id?`: `string`; `workspace_id?`: `string`; \} | `undefined` | - |
+| `request` | \{ `custom_headers?`: `Record`\<`string`, `string`\>; `durable_ack_enabled`: `boolean`; `execution_id`: `string`; `execution_token?`: `string` \| `null`; `message`: `string`; `metadata?`: `Record`\<`string`, `unknown`\>; `org_id?`: `string`; `payload?`: `Record`\<`string`, `unknown`\>; `platform_api_owner_url?`: `string` \| `null`; `platform_api_url`: `string`; `platform_trace_id?`: `string` \| `null`; `previous_execution_cancelled`: `boolean`; `project_id?`: `string`; `resume`: `boolean`; `resume_data?`: `Record`\<`string`, `unknown`\>; `resume_from_step?`: `number`; `session_id?`: `string`; `stream_generation`: `number`; `stream_journal_enabled`: `boolean`; `suspend_generation?`: `number`; `user_id?`: `string`; `workspace_id?`: `string`; \} | `undefined` | - |
 | `request.custom_headers?` | `Record`\<`string`, `string`\> | `...` | Caller-provided custom headers. |
 | `request.durable_ack_enabled` | `boolean` | `...` | True when the OE acknowledges a stream-chunk POST only after the chunk is durably persisted: the runner may batch chunks per POST and must retry unacknowledged chunks in order until the turn ends. False keeps one chunk per POST and today's retry semantics. |
 | `request.execution_id` | `string` | `...` | Unique execution identifier. |
-| `request.message` | `string` | `...` | User message. Defaults to empty. Promotion of `payload.message` into an empty top-level message happens in the AER (`resolveInvocationParams`), NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it out of the model lets the AER reject a message supplied in both places as a clean 400 instead of a 422 that would echo the payload into logs. |
+| `request.execution_token?` | `string` \| `null` | `...` | Per-turn Orchestration Engine credential. The runner presents it on its callbacks to that engine and nowhere else. Absent from an engine that mints none. The AER deletes it from the parsed request as soon as it has read it, because the request is copied into logs and onward calls. |
+| `request.message?` | `string` | `...` | User message. Defaults to empty. Promotion of `payload.message` into an empty top-level message happens in the AER (`resolveInvocationParams`), NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it out of the model lets the AER reject a message supplied in both places as a clean 400 instead of a 422 that would echo the payload into logs. |
 | `request.metadata?` | `Record`\<`string`, `unknown`\> | `...` | Opaque framework-owned state passed through to the selected adapter. |
 | `request.org_id?` | `string` | `...` | Organization ID for multi-tenant isolation. |
 | `request.payload?` | `Record`\<`string`, `unknown`\> | `...` | Opaque caller-provided input forwarded unchanged on every dispatch; `payload.message` fills the top-level message when it is empty. |
@@ -11784,6 +11972,54 @@ List auth-controlled headers so model parameters cannot collide with them.
 #### Returns
 
 `Set`\<`string`\>
+
+***
+
+<a id="api-bindmcptools"></a>
+
+### bindMcpTools()
+
+```ts
+function bindMcpTools(
+   serverName,
+   serverConfig,
+   discovered,
+   usedNames
+): MCPToolBinding[];
+```
+
+Apply `allowed_tools` to one server's tools and bind the survivors.
+
+`usedNames` carries SDK tool names across servers so a collision is caught
+whichever source produced the tools.
+
+#### Parameters
+
+| Parameter | Type |
+| :------ | :------ |
+| `serverName` | `string` |
+| `serverConfig` | \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \} |
+| `serverConfig.allowed_tools` | `string`[] \| `null` |
+| `serverConfig.auth` | \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \} |
+| `serverConfig.auth.client_id_env` | `string` \| `null` |
+| `serverConfig.auth.client_name` | `string` \| `null` |
+| `serverConfig.auth.client_secret_env` | `string` \| `null` |
+| `serverConfig.auth.redirect_uri` | `string` \| `null` |
+| `serverConfig.auth.scope` | `string` \| `null` |
+| `serverConfig.auth.token_env` | `string` \| `null` |
+| `serverConfig.auth.token_url` | `string` \| `null` |
+| `serverConfig.auth.type` | `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"` |
+| `serverConfig.headers` | `Record`\<`string`, `string`\> |
+| `serverConfig.scopes` | `string`[] |
+| `serverConfig.timeout_seconds` | `number` |
+| `serverConfig.transport` | `"streamable_http"` |
+| `serverConfig.url` | `string` \| `null` |
+| `discovered` | readonly [`DiscoveredTool`](#api-discoveredtool)[] |
+| `usedNames` | `Map`\<`string`, `string`\> |
+
+#### Returns
+
+[`MCPToolBinding`](#api-mcptoolbinding)[]
 
 ***
 
@@ -13198,6 +13434,8 @@ Defaults to `"metadata-only"`; any value other than `"full"` is treated as
 function getCurrentAuthorization():
   | {
   expires_at?: number | null;
+  generation?: number | null;
+  resource?: string | null;
   token: string;
 }
   | null;
@@ -13212,6 +13450,8 @@ Delegated authorization for the current execution, if OE injected one.
 ```ts
 {
   expires_at?: number | null;
+  generation?: number | null;
+  resource?: string | null;
   token: string;
 }
 ```
@@ -13219,6 +13459,8 @@ Delegated authorization for the current execution, if OE injected one.
 | Name | Type | Description |
 | :------ | :------ | :------ |
 | `expires_at?` | `number` \| `null` | Token expiry as Unix seconds. |
+| `generation?` | `number` \| `null` | Broker generation of the delegated token. |
+| `resource?` | `string` \| `null` | Resource the delegated token is bound to. |
 | `token` | `string` | Bearer token for third-party API access. |
 
 ***
@@ -14129,6 +14371,36 @@ Public-API view of the same membership check used by `tenantEnvVars`.
 
 ***
 
+<a id="api-isplatformintakeurl"></a>
+
+### isPlatformIntakeURL()
+
+```ts
+function isPlatformIntakeURL(url): boolean;
+```
+
+Whether `url` names the platform OTLP intake, decided by host name.
+
+The project CA and this workload's leaf are a client identity for the
+project mTLS trust domain. Only the intake the platform stamps in `OE_URL`
+may receive them: presenting them to a tenant-declared collector would hand
+that collector the project's identity and replace its trust store with the
+project CA. Port, path, userinfo, and host case are not part of the
+identity, and a value that is missing, unparseable, or yields no host
+proves no intake, so the material stays home.
+
+#### Parameters
+
+| Parameter | Type |
+| :------ | :------ |
+| `url` | `string` |
+
+#### Returns
+
+`boolean`
+
+***
+
 <a id="api-isrecord"></a>
 
 ### isRecord()
@@ -14207,6 +14479,28 @@ Copy provider metadata into JSON-safe values, or undefined.
 #### Returns
 
 `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> \| `undefined`
+
+***
+
+<a id="api-loadmcplock"></a>
+
+### loadMcpLock()
+
+```ts
+function loadMcpLock(agentYamlPath): McpLock | null;
+```
+
+Read the lock beside `agentYamlPath`; `null` when there is none.
+
+#### Parameters
+
+| Parameter | Type |
+| :------ | :------ |
+| `agentYamlPath` | `string` \| `null` |
+
+#### Returns
+
+[`McpLock`](#api-mcplock) \| `null`
 
 ***
 
@@ -15173,6 +15467,26 @@ Honor a server-provided SSE retry_after_ms, capped. Absent means retry immediate
 
 ***
 
+<a id="api-parsemcplock"></a>
+
+### parseMcpLock()
+
+```ts
+function parseMcpLock(text): McpLock;
+```
+
+#### Parameters
+
+| Parameter | Type |
+| :------ | :------ |
+| `text` | `string` |
+
+#### Returns
+
+[`McpLock`](#api-mcplock)
+
+***
+
 <a id="api-preallocateactivityordinals"></a>
 
 ### preallocateActivityOrdinals()
@@ -15255,6 +15569,39 @@ traversal forms cannot survive a later routing decode.
 #### Returns
 
 `string`
+
+***
+
+<a id="api-reconcilemcptools"></a>
+
+### reconcileMcpTools()
+
+```ts
+function reconcileMcpTools(
+   config,
+   lock,
+   discover?
+): Promise<MCPToolBinding[]>;
+```
+
+Build the tool bindings for every configured server, in config order.
+
+A server with no `url` requires its lock entry and takes the lock's url. A
+server with a `url` uses its lock entry only when the entry's url equals it,
+and lists the server through `discover` when no entry is recorded.
+
+#### Parameters
+
+| Parameter | Type | Default value |
+| :------ | :------ | :------ |
+| `config` | \{ `servers`: `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\>; \} | `undefined` |
+| `config.servers` | `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\> | `...` |
+| `lock` | [`McpLock`](#api-mcplock) \| `null` | `undefined` |
+| `discover` | (`config`) => `Promise`\<[`MCPToolBinding`](#api-mcptoolbinding)[]\> | `discoverMcpTools` |
+
+#### Returns
+
+`Promise`\<[`MCPToolBinding`](#api-mcptoolbinding)[]\>
 
 ***
 

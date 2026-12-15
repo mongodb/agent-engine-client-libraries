@@ -12,7 +12,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from agent_engine_runner_shared.context import get_current_authorization
-from agent_engine_runner_shared.error_reporting import _redact_text
+from agent_engine_runner_shared.error_reporting import redact_text
 from agent_engine_runner_shared.utils import tenant_env_vars
 
 _MAX_ERROR_CODE_LEN = 128
@@ -102,7 +102,7 @@ def redact_tool_error_text(text: str, credentials: Sequence[str] = ()) -> str:
     """
     for value in sorted((value for value in credentials if value), key=len, reverse=True):
         text = text.replace(value, "<redacted>")
-    return _redact_text(text)
+    return redact_text(text)
 
 
 _STATUS_CLASSIFICATIONS: dict[int, tuple[str, bool]] = {
@@ -325,7 +325,7 @@ def _safe_envelope_text(text: str, max_len: int, credentials: Sequence[str] = ()
         return None
     for value in sorted((value for value in credentials if value), key=len, reverse=True):
         printable = printable.replace(value, "<redacted>")
-    redacted = _redact_text(printable)[:max_len]
+    redacted = redact_text(printable)[:max_len]
     return redacted or None
 
 

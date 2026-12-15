@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, TypeVar, cast
@@ -220,6 +220,63 @@ def mcp_server_network_hosts(config: RuntimeMCPServerConfig) -> list[str]:
     return hosts
 
 
+def claim_mcp_sdk_tool_name(
+    used_names: dict[str, str], sdk_tool_name: str, server_name: str, tool_name: str
+) -> None:
+    """Record ``sdk_tool_name`` for ``server_name.tool_name``; raise if another tool owns it."""
+
+    previous = used_names.get(sdk_tool_name)
+    if previous is not None:
+        raise MCPConfigError(
+            f"mcp tool name collision for {sdk_tool_name!r}: "
+            f"{previous} and {server_name}.{tool_name}"
+        )
+    used_names[sdk_tool_name] = f"{server_name}.{tool_name}"
+
+
+def bind_mcp_tools(
+    server_name: str,
+    server_config: RuntimeMCPServerConfig,
+    tools: Sequence[Any],
+    used_names: dict[str, str],
+) -> list[MCPToolBinding]:
+    """Apply ``allowed_tools`` to one server's tools and bind the survivors.
+
+    ``used_names`` carries SDK tool names across servers so a collision is
+    caught whichever source produced the tools.
+    """
+
+    available_tool_names = {tool.name for tool in tools}
+    allowed_tools = server_config.allowed_tools
+
+    if allowed_tools is not None:
+        missing = sorted(set(allowed_tools) - available_tool_names)
+        if missing:
+            missing_list = ", ".join(missing)
+            raise MCPConfigError(
+                f"mcp server {server_name!r} did not expose configured "
+                f"allowed_tools: {missing_list}"
+            )
+        tools = [tool for tool in tools if tool.name in allowed_tools]
+
+    bindings: list[MCPToolBinding] = []
+    for tool in tools:
+        sdk_tool_name = make_mcp_sdk_tool_name(server_name, tool.name)
+        claim_mcp_sdk_tool_name(used_names, sdk_tool_name, server_name, tool.name)
+        bindings.append(
+            MCPToolBinding(
+                server_name=server_name,
+                tool_name=tool.name,
+                sdk_tool_name=sdk_tool_name,
+                description=tool.description or "",
+                input_schema=dict(tool.input_schema),
+                server_config=server_config,
+                annotations=normalize_mcp_tool_annotations(getattr(tool, "annotations", None)),
+            )
+        )
+    return bindings
+
+
 def discover_mcp_tools(config: RuntimeMCPConfig) -> list[MCPToolBinding]:
     """Discover remote MCP tools for the synchronous ``App`` constructor path.
 
@@ -244,39 +301,7 @@ async def discover_mcp_tools_async(config: RuntimeMCPConfig) -> list[MCPToolBind
 
     for server_name, server_config in config.servers.items():
         tools = await _list_server_tools(server_name, server_config)
-        available_tool_names = {tool.name for tool in tools}
-        allowed_tools = server_config.allowed_tools
-
-        if allowed_tools is not None:
-            missing = sorted(set(allowed_tools) - available_tool_names)
-            if missing:
-                missing_list = ", ".join(missing)
-                raise MCPConfigError(
-                    f"mcp server {server_name!r} did not expose configured "
-                    f"allowed_tools: {missing_list}"
-                )
-            tools = [tool for tool in tools if tool.name in allowed_tools]
-
-        for tool in tools:
-            sdk_tool_name = make_mcp_sdk_tool_name(server_name, tool.name)
-            previous = used_names.get(sdk_tool_name)
-            if previous is not None:
-                raise MCPConfigError(
-                    f"mcp tool name collision for {sdk_tool_name!r}: "
-                    f"{previous} and {server_name}.{tool.name}"
-                )
-            used_names[sdk_tool_name] = f"{server_name}.{tool.name}"
-            bindings.append(
-                MCPToolBinding(
-                    server_name=server_name,
-                    tool_name=tool.name,
-                    sdk_tool_name=sdk_tool_name,
-                    description=tool.description or "",
-                    input_schema=dict(tool.input_schema),
-                    server_config=server_config,
-                    annotations=normalize_mcp_tool_annotations(getattr(tool, "annotations", None)),
-                )
-            )
+        bindings.extend(bind_mcp_tools(server_name, server_config, tools, used_names))
 
     return bindings
 
@@ -616,6 +641,8 @@ __all__ = [
     "MCPToolBinding",
     "MCPToolError",
     "MCPToolResult",
+    "bind_mcp_tools",
+    "claim_mcp_sdk_tool_name",
     "discover_mcp_tools",
     "discover_mcp_tools_async",
     "is_configured_mcp_sdk_tool_name",

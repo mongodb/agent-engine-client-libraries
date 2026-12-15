@@ -13,6 +13,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   process or another, with the same error type and fields.
 
 ### Changed
+- **Breaking:** the runner server no longer serves its workload port over
+  plaintext by default. A boot that the platform stamps with
+  `AGENTIC_WORKLOAD_MTLS_SERVING=1` serves mutual TLS from the mounted
+  `TLS_*` material and fails to start without it. Any other boot fails to start
+  unless the platform marks it a oneshot workload or it sets
+  `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1`. With
+  `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1` and no `TLS_*` variable, the
+  server serves plaintext. With `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1`
+  and any `TLS_*` variable, it needs complete material and serves mutual TLS.
+  Set `AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING=1` only for local development.
+  The platform never sets it.
+- **Breaking:** OTLP export to the platform intake (the host stamped in `OE_URL`) uses mTLS:
+  it presents the runner workload leaf and verifies the intake certificate
+  against the project CA. With the intake as the OTLP endpoint, an `http` URL
+  or a missing TLS mount (`TLS_CERT_PATH`/`TLS_KEY_PATH`/`TLS_CA_CERT_PATH` or
+  `TLS_*_PEM`) fails exporter setup instead of exporting plaintext or
+  unauthenticated. Endpoints that do not name the intake host keep the stock
+  exporter and the system trust store.
+- The AER sends the per-turn execution token it receives on `/execute` back
+  to its Orchestration Engine on every call, including heartbeats, callback
+  redelivery, and the session-finish request. It never sends the token to any
+  other host. A caller-supplied header or custom header with the reserved name
+  is dropped, and a dispatch without a token behaves as before. A request
+  that carries the token does not follow redirects; the 3xx is returned.
+- A `422` from `/execute` no longer echoes the request: each validation error
+  carries only `type`, `loc`, and `msg`. Other AER routes keep FastAPI's
+  default `422` body.
 - Spans go to the platform trace endpoint (`POST /internal/traces`) by default
   whenever `OE_URL` is set. `0.11.14` is the first version that does this.
   Earlier releases write spans straight to MongoDB unless
@@ -79,6 +106,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handshake per callback.
 
 ### Fixed
+- Error reports now mask a URL whose password contains a `/` before an `@`, such as
+  `https://user:pa/ss@host` or `https://user:pass/@host`. The credentials
+  stayed in the reported text before.
 - A native OAuth consent pause carries `kind: oauth_authorization`, so the
   Orchestration Engine publishes its interrupt ID and the application answers
   it in `resume_map`; the consent answer can no longer satisfy a later

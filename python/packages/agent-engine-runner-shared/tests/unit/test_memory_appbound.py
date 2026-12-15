@@ -443,6 +443,24 @@ def test_search_taxonomic_definition_only_content() -> None:
     assert chunk.content == "only def"
 
 
+@pytest.mark.parametrize(
+    "method",
+    ["search_semantic", "search_episodes", "discover_procedures", "build_context"],
+)
+def test_read_forwards_metadata_filter_and_include_unset(method: str) -> None:
+    tenant = MagicMock()
+    getattr(tenant, method).return_value = "" if method == "build_context" else []
+    rt = AppBoundRuntime(tenant)
+
+    getattr(rt, method)(
+        query="q", metadata_filter={"metadata.product": "apple"}, include_unset=True
+    )
+
+    kwargs = getattr(tenant, method).call_args.kwargs
+    assert kwargs["metadata_filter"] == {"metadata.product": "apple"}
+    assert kwargs["include_unset"] is True
+
+
 def test_discover_procedures_returns_list_unchanged() -> None:
     tenant = MagicMock()
     payload: list[dict[str, Any]] = [

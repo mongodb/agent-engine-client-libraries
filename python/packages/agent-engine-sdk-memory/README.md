@@ -89,8 +89,9 @@ happened before, `search_taxonomic` for what a term means,
 
 Or it can hand the whole job over. `build_context_from_sources` takes one spec
 per source, each declaring its own retrieval mode, filter and candidate count,
-then retrieves from every source on its own terms, ranks and de-duplicates the
-results together (unless `collapse_duplicate_content=False`), trims them to a
+then retrieves from every source on its own terms, ranks the results together,
+collapsing a memory that restates one from another source (unless
+`collapse_duplicate_content=False`), trims them to a
 token budget, and returns a single block of
 context to drop into the next prompt. `build_context` does the same with one mode
 and one filter for every source; reach for the per-source form when they need to
@@ -190,8 +191,8 @@ Assembled prose, or the records themselves — two different questions.
 
 `build_context_from_sources(...)` is the one to reach for by default. You
 give it a query and a token budget; it retrieves across the memory types you
-name, ranks the results together, drops near-duplicates (unless you pass
-`collapse_duplicate_content=False`), trims to the budget,
+name, ranks the results together, drops a memory that restates one from another
+source (unless you pass `collapse_duplicate_content=False`), trims to the budget,
 and returns something you can put straight into a prompt. It is the whole
 retrieval pipeline behind one call, and it takes one spec per source, so modes
 and filters are set per source rather than once for all of them.
@@ -521,10 +522,12 @@ connection; app-bound mode raises `MemoryNotSupportedError` when either is set.
 Per-source context — `build_context_from_sources`. Where `build_context`
 applies one filter and semantic retrieval to every source, this method lets each
 source declare its own retrieval `mode` (`text`, `semantic`, or `hybrid`),
-`metadata_filter`, and `top_k` via a `SourceSpec`. Results are merged and
-de-duplicated across sources, optionally reordered by a relevance `rerank`, then
-formatted and budgeted like `build_context`. Pass
-`collapse_duplicate_content=False` to skip the content collapse and receive
+`metadata_filter`, and `top_k` via a `SourceSpec`. Results are merged across
+sources, where a memory that cites the same raw messages as one from another
+source and reads nearly the same is collapsed, and nothing is collapsed inside
+one source; then optionally reordered by a relevance `rerank`, then formatted
+and budgeted like `build_context`. Pass
+`collapse_duplicate_content=False` to skip that collapse and receive
 every candidate each source contributed, up to its `top_k` — a document
 surfacing from both the vector and text legs is still returned once either way,
 and `max_tokens` still applies after merging, so disabling the collapse may
@@ -573,6 +576,17 @@ short_term:
 > in use if you want to check before changing anything, and `--wait` blocks until
 > the runtime reports ready.
 
+Declared keys only filter reads. To also keep the memories learned for each
+combination of declared values apart, so a conversation tagged `tier: gold`
+never updates a memory learned from `tier: free`, add
+`metadata_partition_extraction: true` to the same file. It is off by default,
+and a project whose search indexes already exist needs them updated before the
+setting has any effect. A memory-server release from before this setting
+ignores it, so roll the runtime forward with `agentengine memory apply --upgrade`
+as above. With the setting on, `get_semantic(label)` and
+`update_semantic(label)` send no metadata, so they address only memories that
+carry no value for a declared key.
+
 Four consequences worth knowing before you write a filter:
 
 - **The filter key is the qualified index path, not the declared name.** An
@@ -582,11 +596,14 @@ Four consequences worth knowing before you write a filter:
   maps a source to `[vector]`, `[text]`, or `[both]`, and a `hybrid` source
   needs `[both]`: a filter its text leg cannot serve is rejected before the
   query runs rather than silently returning less.
-- **A wrong key fails loudly.** Unlike `build_context`'s single top-level
-  `metadata_filter`, per-source keys are validated against the declared set. An
+- **A wrong key fails loudly.** Per-source keys are validated against the
+  declared set plus the built-in filterable fields such as `agent_id`. An
   undeclared or misspelled path raises `MemoryBadRequestError` whose message
-  lists the paths that are accepted, so a typo fails at the call instead of
-  quietly returning a narrowed result set.
+  lists the paths that are accepted, so a typo fails at the call
+  instead of quietly returning a narrowed result set. `search_semantic`,
+  `search_episodes`, and `build_context` with the `stm` source validate the
+  same way. `discover_procedures` and `build_context` without `stm` do not: a
+  bad path there fails with `MemoryServerError`.
 - **Short-term memory has no index of its own.** It is filterable — and
   searchable by this method at all — only once the project lists `short_term`
   in `metadata_partition_index`. Until then an `stm` source **fails** rather
@@ -611,6 +628,27 @@ bounds fusing into one range; `$in` / `$nin` for sets; `$ne`; `$exists`; and
 The tenancy fields `org_id`, `user_id`, `project_id`, `session_id`,
 `visibility`, `deleted`, `is_latest`, and `has_embedding` are reserved for
 access control and cannot be filtered by callers.
+
+**Where a filter applies.** The same `metadata_filter` is accepted by
+`search_semantic`, `search_episodes`, `discover_procedures`, `search`, and
+`build_context`. It narrows the memories that carry metadata: short-term turns,
+episodes, semantic memories, and procedures. Taxonomic terms are shared across
+the project and carry no metadata keys, so `build_context` returns them
+unfiltered, and `search` raises `ValueError` when a filter is combined with the
+taxonomic source.
+
+A filter excludes a memory that stores no value for a filtered field. Pass
+`include_unset=True` next to the filter to return those memories as well; it
+cannot be combined with `$exists`, `$not`, or `$nor`.
+
+```python
+# Memories tagged gold, plus memories that carry no tier at all.
+hits = session.search_semantic(
+    "refund policy",
+    metadata_filter={"metadata.tier": "gold"},
+    include_unset=True,
+)
+```
 
 **Putting it together.** With the configuration above:
 

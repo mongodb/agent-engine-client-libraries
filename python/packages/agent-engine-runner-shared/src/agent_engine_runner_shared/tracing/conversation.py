@@ -38,6 +38,9 @@ ATTR_INPUT_MESSAGES_STREAM = "agent_engine.internal.input_messages.stream"
 # both processes record the same conversation; the tool-pod copy is redundant.
 ATTR_INPUT_MESSAGES_RECORDED_BY = "agent_engine.internal.input_messages.recorded_by"
 RECORDED_BY_CALLER = "caller"
+# The OE masked PII in this call's prompt; the trace UI then hides the caller's
+# copy, which holds the real values.
+ATTR_PII_MASKED = "agent_engine.pii_masked"
 
 # Resource attribute carrying the pod's role. The name predates the product
 # rename and is the contract the runner already emits on every span, not
@@ -57,20 +60,23 @@ MAX_TRACKED_CONVERSATIONS = 256
 # so the trace tree cannot say at write time where a prompt is stored; the
 # process that forwards the call is the only one that knows.
 _CALLER_RECORDED: ContextVar[bool] = ContextVar("caller_recorded_conversation", default=False)
+_PII_MASKED: ContextVar[bool] = ContextVar("pii_masked_conversation", default=False)
 
 
 @contextmanager
-def caller_records_conversation() -> Iterator[None]:
+def caller_records_conversation(pii_masked: bool = False) -> Iterator[None]:
     """Mark spans started in this block as a call the caller already stores.
 
     Scoped to the tool pod's platform-forwarded LLM routes. A prompt recorded
     only here — a tool that calls a provider itself — stays unmarked and keeps
     its messages.
     """
-    token = _CALLER_RECORDED.set(True)
+    token = _CALLER_RECORDED.set(not pii_masked)
+    masked_token = _PII_MASKED.set(pii_masked)
     try:
         yield
     finally:
+        _PII_MASKED.reset(masked_token)
         _CALLER_RECORDED.reset(token)
 
 
@@ -82,6 +88,8 @@ def mark_recorded_by_caller(span: Any) -> None:
     """
     if _CALLER_RECORDED.get():
         span.set_attribute(ATTR_INPUT_MESSAGES_RECORDED_BY, RECORDED_BY_CALLER)
+    if _PII_MASKED.get():
+        span.set_attribute(ATTR_PII_MASKED, True)
 
 
 def omit_input_messages(attributes: Mapping[str, Any]) -> Dict[str, Any]:

@@ -527,6 +527,68 @@ class TestRuntimeMemoryContext:
         call_kwargs = runtime._memory_engine.create_taxonomic.call_args[1]
         assert call_kwargs["metadata"] == {"k": "v"}
 
+    @pytest.mark.parametrize(
+        ("read", "engine_method"),
+        [
+            (lambda rt, **kw: rt.search_semantic(query="q", **kw), "fetch_semantic_memories"),
+            (lambda rt, **kw: rt.search_episodes(query="q", **kw), "fetch_episodic_memories"),
+            (lambda rt, **kw: rt.discover_procedures(query="q", **kw), "discover_procedures"),
+            (
+                lambda rt, **kw: rt.build_context(query="q", session_id="s1", **kw),
+                "build_context",
+            ),
+        ],
+        ids=["semantic", "episodic", "procedural", "context"],
+    )
+    def test_read_passes_filter_arguments_to_engine_only_when_given(
+        self, monkeypatch, read, engine_method
+    ):
+        monkeypatch.setenv("ORG_ID", "org1")
+        monkeypatch.setenv("PROJECT_ID", "proj1")
+        runtime = TenantRuntime(app_name="Test")
+        runtime._memory_engine = Mock()
+        engine_call = getattr(runtime._memory_engine, engine_method)
+        engine_call.return_value = []
+
+        read(runtime, user_id="user_123")
+        unfiltered = engine_call.call_args[1]
+        read(
+            runtime,
+            user_id="user_123",
+            metadata_filter={"metadata.product": "apple"},
+            include_unset=True,
+        )
+        filtered = engine_call.call_args[1]
+
+        assert "metadata_filter" not in unfiltered
+        assert "include_unset" not in unfiltered
+        assert filtered["metadata_filter"] == {"metadata.product": "apple"}
+        assert filtered["include_unset"] is True
+
+    def test_durable_dispatch_records_include_unset_when_requested(self, monkeypatch):
+        monkeypatch.setenv("ORG_ID", "org1")
+        monkeypatch.setenv("PROJECT_ID", "proj1")
+        runtime = TenantRuntime(app_name="Test")
+        runtime._memory_engine = Mock()
+        runtime._memory_engine.build_context.return_value = SimpleNamespace(
+            formatted_context="memory context"
+        )
+        workflow = _FakeWorkflow(ActivityDispatch(context=_activity_context()))
+
+        with _durable_execution(workflow):
+            runtime.build_context(
+                query="coverage question",
+                user_id="user-123",
+                session_id="session-456",
+                metadata_filter={"metadata.product": "apple"},
+                include_unset=True,
+            )
+
+        (command,) = workflow.commands
+        recorded = value_to_json(command.semantic_input)
+        assert recorded["metadata_filter"] == {"metadata.product": "apple"}
+        assert recorded["include_unset"] is True
+
     def test_discover_procedures_uses_runtime_project_id(self, monkeypatch):
         """TenantRuntime supplies its project_id to procedural discovery."""
         monkeypatch.setenv("ORG_ID", "org1")

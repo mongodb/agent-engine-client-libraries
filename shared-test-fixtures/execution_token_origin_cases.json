@@ -1,0 +1,74 @@
+{
+  "description": "Whether a runner attaches the per-turn execution token to an outbound request. trusted_urls are the turn's Orchestration Engine service and validated owner URLs; send is true only when request_url has the same scheme, host, and port as one of them. The Python and TypeScript runner suites both run every case.",
+  "cases": [
+    {
+      "name": "service origin, different path",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://oe.ns.svc.cluster.local:8443/tool/execute",
+      "send": true
+    },
+    {
+      "name": "owner replica origin",
+      "trusted_urls": [
+        "https://oe.ns.svc.cluster.local:8443",
+        "https://oe-1.oe-headless.ns.svc.cluster.local:8443"
+      ],
+      "request_url": "https://oe-1.oe-headless.ns.svc.cluster.local:8443/executor/callback",
+      "send": true
+    },
+    {
+      "name": "scheme and host case are not significant",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "HTTPS://OE.NS.SVC.CLUSTER.LOCAL:8443/stream/chunk",
+      "send": true
+    },
+    {
+      "name": "explicit default port matches implicit port",
+      "trusted_urls": ["http://oe:80"],
+      "request_url": "http://oe/node/execution",
+      "send": true
+    },
+    {
+      "name": "LLM provider host",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://api.openai.com/v1/chat/completions",
+      "send": false
+    },
+    {
+      "name": "customer MCP server",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://mcp.customer.example/mcp",
+      "send": false
+    },
+    {
+      "name": "same host, different port",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://oe.ns.svc.cluster.local:9443/tool/execute",
+      "send": false
+    },
+    {
+      "name": "same host, downgraded scheme",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:443"],
+      "request_url": "http://oe.ns.svc.cluster.local:443/tool/execute",
+      "send": false
+    },
+    {
+      "name": "trusted host as a prefix of another domain",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://oe.ns.svc.cluster.local.attacker.example:8443/x",
+      "send": false
+    },
+    {
+      "name": "trusted host in userinfo",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "https://oe.ns.svc.cluster.local:8443@attacker.example/x",
+      "send": false
+    },
+    {
+      "name": "non-http scheme",
+      "trusted_urls": ["https://oe.ns.svc.cluster.local:8443"],
+      "request_url": "ws://oe.ns.svc.cluster.local:8443/x",
+      "send": false
+    }
+  ]
+}

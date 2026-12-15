@@ -166,7 +166,7 @@ export function mcpServerNetworkHosts(
   return hosts;
 }
 
-interface DiscoveredTool {
+export interface DiscoveredTool {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
@@ -202,6 +202,59 @@ export function normalizeMcpToolAnnotations(
 }
 
 /**
+ * Apply `allowed_tools` to one server's tools and bind the survivors.
+ *
+ * `usedNames` carries SDK tool names across servers so a collision is caught
+ * whichever source produced the tools.
+ */
+export function bindMcpTools(
+  serverName: string,
+  serverConfig: RuntimeMCPServerConfig,
+  discovered: readonly DiscoveredTool[],
+  usedNames: Map<string, string>,
+): MCPToolBinding[] {
+  let tools = discovered;
+  const allowedTools = serverConfig.allowed_tools;
+  if (allowedTools !== null) {
+    const availableToolNames = new Set(tools.map((tool) => tool.name));
+    const missing = allowedTools
+      .filter((name) => !availableToolNames.has(name))
+      .sort();
+    if (missing.length > 0) {
+      throw new MCPConfigError(
+        `mcp server '${serverName}' did not expose configured allowed_tools: ${missing.join(", ")}`,
+      );
+    }
+    const allowedSet = new Set(allowedTools);
+    tools = tools.filter((tool) => allowedSet.has(tool.name));
+  }
+
+  const bindings: MCPToolBinding[] = [];
+  for (const tool of tools) {
+    const sdkToolName = makeMcpSdkToolName(serverName, tool.name);
+    const previous = usedNames.get(sdkToolName);
+    if (previous !== undefined) {
+      throw new MCPConfigError(
+        `mcp tool name collision for '${sdkToolName}': ${previous} and ${serverName}.${tool.name}`,
+      );
+    }
+    usedNames.set(sdkToolName, `${serverName}.${tool.name}`);
+    bindings.push({
+      serverName,
+      toolName: tool.name,
+      sdkToolName,
+      description: tool.description ?? "",
+      inputSchema: tool.inputSchema,
+      serverConfig,
+      ...(tool.annotations !== undefined && {
+        annotations: tool.annotations,
+      }),
+    });
+  }
+  return bindings;
+}
+
+/**
  * Discover remote MCP tools for all configured servers.
  *
  * Mirrors common MCP client adapters: initialize each server, call
@@ -214,44 +267,8 @@ export async function discoverMcpTools(
   const usedNames = new Map<string, string>();
 
   for (const [serverName, serverConfig] of Object.entries(config.servers)) {
-    let tools = await listServerTools(serverName, serverConfig);
-    const availableToolNames = new Set(tools.map((tool) => tool.name));
-    const allowedTools = serverConfig.allowed_tools;
-
-    if (allowedTools !== null) {
-      const missing = allowedTools
-        .filter((name) => !availableToolNames.has(name))
-        .sort();
-      if (missing.length > 0) {
-        throw new MCPConfigError(
-          `mcp server '${serverName}' did not expose configured allowed_tools: ${missing.join(", ")}`,
-        );
-      }
-      const allowedSet = new Set(allowedTools);
-      tools = tools.filter((tool) => allowedSet.has(tool.name));
-    }
-
-    for (const tool of tools) {
-      const sdkToolName = makeMcpSdkToolName(serverName, tool.name);
-      const previous = usedNames.get(sdkToolName);
-      if (previous !== undefined) {
-        throw new MCPConfigError(
-          `mcp tool name collision for '${sdkToolName}': ${previous} and ${serverName}.${tool.name}`,
-        );
-      }
-      usedNames.set(sdkToolName, `${serverName}.${tool.name}`);
-      bindings.push({
-        serverName,
-        toolName: tool.name,
-        sdkToolName,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema,
-        serverConfig,
-        ...(tool.annotations !== undefined && {
-          annotations: tool.annotations,
-        }),
-      });
-    }
+    const tools = await listServerTools(serverName, serverConfig);
+    bindings.push(...bindMcpTools(serverName, serverConfig, tools, usedNames));
   }
 
   return bindings;

@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
 
-from agent_engine_runner_shared.error_reporting import _redact_text
+from agent_engine_runner_shared.error_reporting import redact_text
 
 if TYPE_CHECKING:
     from agent_engine_runner_shared.models import ToolAuthorization
@@ -565,11 +565,11 @@ def record_current_memory_metadata(
     if content:
         # Content and query are user/LLM-derived and this metadata is returned
         # to the UI — scrub credential-shaped fragments before persisting.
-        memory["content"] = _redact_text(content)
+        memory["content"] = redact_text(content)
     if relevance_score is not None:
         memory["relevance_score"] = relevance_score
     if query:
-        memory["query"] = _redact_text(query)
+        memory["query"] = redact_text(query)
 
     memory_events = metadata.setdefault("memory_events", [])
     if isinstance(memory_events, list):

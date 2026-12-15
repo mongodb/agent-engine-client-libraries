@@ -27,10 +27,10 @@ from agent_engine_runner_shared.context import (
 )
 from agent_engine_runner_shared.deprecations import warn_trace_options_removed
 from agent_engine_runner_shared.hooks import register_llm
+from agent_engine_runner_shared.mcp_lock import build_mcp_tools
 from agent_engine_runner_shared.mcp_tools import (
     MCPConfigError,
     MCPToolBinding,
-    discover_mcp_tools,
     make_mcp_tool_pod_callable,
     mcp_server_network_hosts,
 )
@@ -415,17 +415,13 @@ class App(BaseApp):
         return wrapped
 
     def _register_mcp_tools_from_config(self) -> None:
-        """Discover and register the tools of configured remote MCP servers.
+        """Register the tools of configured remote MCP servers.
 
         AER-only: Tool Pods skip ``tools/list`` and resolve MCP calls from
-        ``agent.yaml`` at execution time, so discovery runs where the model
-        schema is built.
+        ``agent.yaml`` at execution time, so tools are built from
+        ``mcp-tools.lock.json`` where the model schema is built.
         """
-        mcp_config = self.agent_config.mcp
-        if not mcp_config.servers:
-            return
-
-        for binding in discover_mcp_tools(mcp_config):
+        for binding in build_mcp_tools(self.agent_config):
             self._register_mcp_tool(binding)
 
     def _register_mcp_tool(self, binding: MCPToolBinding) -> None:

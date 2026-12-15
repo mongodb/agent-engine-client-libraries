@@ -28,9 +28,11 @@ import {
 } from "../context.js";
 import { getInstrumentor } from "../hooks.js";
 import { getLogger } from "../logger.js";
+import { isPlatformIntakeURL } from "../tls_client.js";
 import {
   ContentPolicyOTLPSpanExporter,
   getContentCaptureMode,
+  OtlpIntakeSpanExporter,
   PlatformSpanExporter,
 } from "./exporters.js";
 import { markInputRecordedByCaller } from "./conversation.js";
@@ -154,11 +156,31 @@ function otlpEndpointConfigured(): boolean {
 
 const OTLP_EXPORT_TIMEOUT_MILLIS = 3000;
 
+export function appendOTLPTracesPath(base: string): string {
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    const trimmed = base.replace(/\/+$/, "");
+    return trimmed.endsWith("/v1/traces") ? trimmed : `${trimmed}/v1/traces`;
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path.endsWith("/v1/traces") ? path : `${path}/v1/traces`;
+  return url.toString();
+}
+
+function httpsEndpointURL(endpoint: string): URL | null {
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 async function buildOtlpSpanProcessor(): Promise<SpanProcessor | null> {
   if (!otlpEndpointConfigured()) return null;
   try {
-    const { OTLPTraceExporter } =
-      await import("@opentelemetry/exporter-trace-otlp-proto");
     const contentCaptureMode = getContentCaptureMode();
     if (contentCaptureMode === "full") {
       logger.warn(
@@ -167,8 +189,20 @@ async function buildOtlpSpanProcessor(): Promise<SpanProcessor | null> {
           "set intentionally (e.g. local debugging).",
       );
     }
+    const tracesEndpoint = process.env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"];
+    const baseEndpoint = process.env["OTEL_EXPORTER_OTLP_ENDPOINT"];
+    const endpoint =
+      tracesEndpoint ||
+      (baseEndpoint ? appendOTLPTracesPath(baseEndpoint) : "");
+    const httpsEndpoint = httpsEndpointURL(endpoint);
+    const inner =
+      httpsEndpoint !== null && isPlatformIntakeURL(endpoint)
+        ? new OtlpIntakeSpanExporter(httpsEndpoint.toString())
+        : new (
+            await import("@opentelemetry/exporter-trace-otlp-proto")
+          ).OTLPTraceExporter({ timeoutMillis: OTLP_EXPORT_TIMEOUT_MILLIS });
     const otlpExporter = new ContentPolicyOTLPSpanExporter(
-      new OTLPTraceExporter({ timeoutMillis: OTLP_EXPORT_TIMEOUT_MILLIS }),
+      inner,
       contentCaptureMode,
     );
     otlpSpanExporter = otlpExporter;

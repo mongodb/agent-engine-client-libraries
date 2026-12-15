@@ -1196,39 +1196,18 @@ describe("App — MCP tool registration", () => {
     expect(tool?.metadata?.annotations).toEqual(annotations);
   });
 
-  it("exposes MCP annotations on app.getTools() in non-AER mode", async () => {
+  it("registers no MCP tools and runs no discovery in tool mode", async () => {
     writeAgentYamlWithMcpServer();
-    const annotations = { readOnlyHint: true, destructiveHint: false };
-    discoverMcpToolsMock.mockResolvedValue([
-      {
-        serverName: "github",
-        toolName: "search_issues",
-        sdkToolName: "github__search_issues",
-        description: "Search GitHub issues",
-        inputSchema: { type: "object", properties: {} },
-        serverConfig: {
-          transport: "streamable_http",
-          url: "https://mcp.example.com/github",
-          headers: {},
-          auth: RuntimeMCPAuthConfigSchema.parse({}),
-          allowed_tools: null,
-          timeout_seconds: 30,
-        },
-        annotations,
-      },
-    ]);
+    discoverMcpToolsMock.mockClear();
 
     const prev = process.env["RUNNER_MODE"];
     process.env["RUNNER_MODE"] = "tool";
     try {
       const app = new App({ appName: "Test Agent" });
       await app.ready();
-      const tools = app.getTools() as unknown as {
-        name: string;
-        metadata?: { annotations?: Record<string, unknown> };
-      }[];
-      const tool = tools.find((t) => t.name === "github__search_issues");
-      expect(tool?.metadata?.annotations).toEqual(annotations);
+      const tools = app.getTools() as unknown as { name: string }[];
+      expect(tools.map((t) => t.name)).not.toContain("github__search_issues");
+      expect(discoverMcpToolsMock).not.toHaveBeenCalled();
     } finally {
       if (prev === undefined) delete process.env["RUNNER_MODE"];
       else process.env["RUNNER_MODE"] = prev;

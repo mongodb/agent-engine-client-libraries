@@ -12,7 +12,8 @@
  */
 
 import { once } from "node:events";
-import { request as httpRequest } from "node:http";
+import { readFileSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
 
 import log4js from "log4js";
@@ -36,6 +37,9 @@ import { AttemptHeartbeat } from "../../src/workflow/heartbeat.js";
 import type { WorkflowClient } from "../../src/workflow/client.js";
 import type { AttemptContext } from "../../src/generated/workflow/v1/runtime_pb.js";
 import { captureJsonLogs, type JsonLogCapture } from "./json_log_capture.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 const mcp = vi.hoisted(() => ({ resolveBinding: vi.fn() }));
 
@@ -465,15 +469,22 @@ describe("Tool /invoke_llm/stream", () => {
     });
     await app.listen({ port: 0, host: "127.0.0.1" });
     const { port } = app.server.address() as AddressInfo;
+    const material = mountServingMaterial();
 
     await new Promise<void>((resolve, reject) => {
-      const req = httpRequest(
+      const req = httpsRequest(
         {
           host: "127.0.0.1",
           port,
           method: "POST",
           path: "/invoke_llm/stream",
           headers: { "content-type": "application/json" },
+          cert: readFileSync(material.certPath),
+          key: readFileSync(material.keyPath),
+          ca: readFileSync(material.caPath),
+          // The probe only provokes a mid-stream disconnect; it does not
+          // verify the server identity.
+          rejectUnauthorized: false,
         },
         (res) => {
           res.once("data", () => {

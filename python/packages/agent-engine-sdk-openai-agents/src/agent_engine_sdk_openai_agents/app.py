@@ -32,10 +32,10 @@ from agent_engine_runner_shared.hooks import (
     reset_llm_registry,
     snapshot_llm_registry,
 )
+from agent_engine_runner_shared.mcp_lock import build_mcp_tools
 from agent_engine_runner_shared.mcp_tools import (
     MCPConfigError,
     MCPToolBinding,
-    discover_mcp_tools,
     make_mcp_tool_pod_callable,
     mcp_server_network_hosts,
 )
@@ -112,7 +112,7 @@ class App(BaseApp):
         self._tool_unknown_outcomes: dict[str, UnknownOutcomePolicy | None] = {}
         self._mcp_tools: dict[str, MCPToolBinding] = {}
         self._memory: Memory | None = None
-        # As in the LangGraph adapter: only the AER discovers MCP tools. The
+        # As in the LangGraph adapter: only the AER builds MCP tools. The
         # Tool Pod finds a call's server from agent.yaml when the call arrives.
         if self._runtime.mode == RuntimeMode.AER:
             self._register_mcp_tools()
@@ -217,14 +217,12 @@ class App(BaseApp):
         return register
 
     def _register_mcp_tools(self) -> None:
-        mcp_config = self.agent_config.mcp
-        if not mcp_config.servers:
-            return
         # By name, not in the order the server listed them: the tools offered
         # to the model are part of what OE compares on replay, and a server
         # need not list its tools in the same order for a replacement attempt.
         for binding in sorted(
-            discover_mcp_tools(mcp_config), key=lambda binding: binding.sdk_tool_name
+            build_mcp_tools(self.agent_config),
+            key=lambda binding: binding.sdk_tool_name,
         ):
             name = binding.sdk_tool_name
             run = make_mcp_tool_pod_callable(binding)

@@ -296,6 +296,7 @@ class AppBoundRuntime:
         max_tokens: int | None = None,
         format_style: FormatStyle | str | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
     ) -> ContextResponse:
         # top_k remains runtime-owned in app-bound mode: accepted for interface
         # parity but NOT forwarded. max_tokens is supported and forwarded when
@@ -320,6 +321,8 @@ class AppBoundRuntime:
         )
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
+        if include_unset:
+            kwargs["include_unset"] = True
         formatted = self._runtime.build_context(**kwargs)
         return ContextResponse(
             formatted_context=formatted,
@@ -378,6 +381,8 @@ class AppBoundRuntime:
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         results = self._runtime.search_semantic(
             query=query,
@@ -385,6 +390,8 @@ class AppBoundRuntime:
             visibility=visibility,
             top_k=top_k,
             include_history=include_history,
+            metadata_filter=metadata_filter,
+            include_unset=include_unset,
         )
         return [_chunk(d, MemorySource.SEMANTIC) for d in results]
 
@@ -396,6 +403,8 @@ class AppBoundRuntime:
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         results = self._runtime.search_episodes(
             query=query,
@@ -403,6 +412,8 @@ class AppBoundRuntime:
             visibility=visibility,
             session_id=session_id,
             top_k=top_k,
+            metadata_filter=metadata_filter,
+            include_unset=include_unset,
         )
         return [_chunk(d, MemorySource.EPISODIC) for d in results]
 
@@ -435,6 +446,7 @@ class AppBoundRuntime:
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> list[dict[str, Any]]:
         return self._runtime.discover_procedures(
             query=query,
@@ -445,6 +457,7 @@ class AppBoundRuntime:
             similarity_threshold=similarity_threshold,
             metadata_filter=metadata_filter,
             include_history=include_history,
+            include_unset=include_unset,
         )
 
 

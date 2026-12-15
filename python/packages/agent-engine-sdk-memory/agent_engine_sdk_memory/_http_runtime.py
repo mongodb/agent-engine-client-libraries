@@ -299,6 +299,7 @@ class _HttpMemoryRuntime:
         max_tokens: int | None = None,
         format_style: FormatStyle | str | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
     ) -> ContextResponse:
         """POST /memory/context.
 
@@ -323,6 +324,8 @@ class _HttpMemoryRuntime:
             body["format_style"] = format_style
         if include_memories:
             body["include_memories"] = True
+        if include_unset:
+            body["include_unset"] = True
         resp = self._post(_CONTEXT_SUFFIX, body)
         with malformed_body_as_server_error(resp, "build_context"):
             return ContextResponse.model_validate(resp.json())
@@ -386,6 +389,8 @@ class _HttpMemoryRuntime:
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         if self._profile.ranked_search_unsupported_reason is not None:
             raise MemoryNotSupportedError(
@@ -401,6 +406,10 @@ class _HttpMemoryRuntime:
             body["visibility"] = visibility
         if include_history:
             body["include_history"] = True
+        if metadata_filter is not None:
+            body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
         return self._search(body)
 
     def search_episodes(
@@ -411,6 +420,8 @@ class _HttpMemoryRuntime:
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]:
         body: dict[str, Any] = {
             "type": "episodic",
@@ -422,6 +433,10 @@ class _HttpMemoryRuntime:
             body["visibility"] = visibility
         if session_id is not None:
             body["session_id"] = session_id
+        if metadata_filter is not None:
+            body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
         return self._search(body)
 
     def search_taxonomic(
@@ -466,6 +481,7 @@ class _HttpMemoryRuntime:
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> list[dict[str, Any]]:
         if self._profile.ranked_search_unsupported_reason is not None:
             raise MemoryNotSupportedError(
@@ -486,6 +502,8 @@ class _HttpMemoryRuntime:
             body["metadata_filter"] = metadata_filter
         if include_history:
             body["include_history"] = True
+        if include_unset:
+            body["include_unset"] = True
         resp = self._post(_SEARCH_SUFFIX, body)
         results: list[dict[str, Any]] = []
         for m in self._transport.memories(resp):

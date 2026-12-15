@@ -118,6 +118,7 @@
   * [ToolAuthorization](#agent_engine_runner_shared.models.ToolAuthorization)
   * [ToolPodExecuteRequest](#agent_engine_runner_shared.models.ToolPodExecuteRequest)
     * [validate\_argument\_size](#agent_engine_runner_shared.models.ToolPodExecuteRequest.validate_argument_size)
+  * [ToolPodAuthOutcome](#agent_engine_runner_shared.models.ToolPodAuthOutcome)
   * [ToolPodExecuteResponse](#agent_engine_runner_shared.models.ToolPodExecuteResponse)
   * [GuardrailRuntimeStage](#agent_engine_runner_shared.models.GuardrailRuntimeStage)
   * [GuardrailCheckDecision](#agent_engine_runner_shared.models.GuardrailCheckDecision)
@@ -468,7 +469,8 @@ def build_context(query: str,
                   visibility: Optional[str] = None,
                   metadata_filter: Optional[Dict[str, Any]] = None,
                   enabled_sources: Optional[set[str]] = None,
-                  max_tokens: Optional[int] = None) -> str
+                  max_tokens: Optional[int] = None,
+                  include_unset: bool = False) -> str
 ```
 
 Build memory context for a query.
@@ -490,6 +492,8 @@ at initialization time (_setup_memory).
   leave no budget for memories. Values above 500 can still yield
   empty context when no chunk fits. Omit to use the server
   default.
+- `include_unset` - With ``metadata_filter``, also return memories that
+  store no value for a filtered field.
 
 
 **Returns**:
@@ -624,7 +628,9 @@ def search_semantic(query: str,
                     user_id: Optional[str] = None,
                     visibility: Optional[str] = None,
                     top_k: int = 10,
-                    include_history: bool = False) -> List[Dict[str, Any]]
+                    include_history: bool = False,
+                    metadata_filter: Optional[Dict[str, Any]] = None,
+                    include_unset: bool = False) -> List[Dict[str, Any]]
 ```
 
 Search semantic memories by query.
@@ -637,6 +643,9 @@ Search semantic memories by query.
 - `top_k` - Maximum number of results
 - `include_history` - Defaults to False (returns current versions only).
   When True, retained predecessor versions are also searched.
+- `metadata_filter` - Optional field-level filter on declared metadata keys
+- `include_unset` - With ``metadata_filter``, also return memories that
+  store no value for a filtered field.
 
 
 **Returns**:
@@ -904,7 +913,9 @@ def search_episodes(query: str,
                     user_id: Optional[str] = None,
                     visibility: Optional[str] = None,
                     session_id: Optional[str] = None,
-                    top_k: int = 10) -> List[Dict[str, Any]]
+                    top_k: int = 10,
+                    metadata_filter: Optional[Dict[str, Any]] = None,
+                    include_unset: bool = False) -> List[Dict[str, Any]]
 ```
 
 Search episodic memories by query.
@@ -915,6 +926,9 @@ Search episodic memories by query.
 - `user_id` - Optional user ID filter
 - `session_id` - Optional session ID filter
 - `top_k` - Maximum number of results
+- `metadata_filter` - Optional field-level filter on declared metadata keys
+- `include_unset` - With ``metadata_filter``, also return memories that
+  store no value for a filtered field.
 
 
 **Returns**:
@@ -958,7 +972,8 @@ def discover_procedures(query: str,
                         top_k: int = 10,
                         similarity_threshold: float = 0.0,
                         metadata_filter: Optional[Dict[str, Any]] = None,
-                        include_history: bool = False) -> List[Dict[str, Any]]
+                        include_history: bool = False,
+                        include_unset: bool = False) -> List[Dict[str, Any]]
 ```
 
 Discover procedures matching a query (lightweight results).
@@ -2099,6 +2114,16 @@ def validate_argument_size(cls, arguments: Dict[str, Any]) -> Dict[str, Any]
 ```
 
 Bound the JSON payload every Tool Pod callable can receive.
+
+<a id="agent_engine_runner_shared.models.ToolPodAuthOutcome"></a>
+
+## ToolPodAuthOutcome
+
+```python
+class ToolPodAuthOutcome(BaseModel)
+```
+
+Report that the delegated credential, not the tool, caused the failure.
 
 <a id="agent_engine_runner_shared.models.ToolPodExecuteResponse"></a>
 

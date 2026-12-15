@@ -34,6 +34,9 @@ import {
   shutdownTracing,
   type ITenantRuntime,
 } from "../../src/index.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 // Encodes ExportTraceServiceResponse.partial_success.rejected_spans = 1 for the
 // real protobuf response parser.

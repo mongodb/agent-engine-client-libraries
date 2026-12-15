@@ -12,6 +12,7 @@ export const ATTR_INPUT_MESSAGES_STREAM =
 export const ATTR_INPUT_MESSAGES_RECORDED_BY =
   "agent_engine.internal.input_messages.recorded_by";
 export const RECORDED_BY_CALLER = "caller";
+export const ATTR_PII_MASKED = "agent_engine.pii_masked";
 
 const INPUT_MESSAGES_PREFIX = "llm.input_messages.";
 const INPUT_MESSAGES_KEY = /^llm\.input_messages\.(\d+)\.(.+)$/;
@@ -39,14 +40,21 @@ export function hasInputMessages(attributes: Record<string, unknown>): boolean {
   );
 }
 
-const callerRecorded = new AsyncLocalStorage<boolean>();
+const callerRecorded = new AsyncLocalStorage<{ piiMasked: boolean }>();
 
-export function runAsCallerRecordedConversation<T>(fn: () => T): T {
-  return callerRecorded.run(true, fn);
+export function runAsCallerRecordedConversation<T>(
+  fn: () => T,
+  piiMasked = false,
+): T {
+  return callerRecorded.run({ piiMasked }, fn);
 }
 
 export function markInputRecordedByCaller(span: Span): void {
-  if (callerRecorded.getStore() === true) {
+  const scope = callerRecorded.getStore();
+  if (scope === undefined) return;
+  if (scope.piiMasked) {
+    span.setAttribute(ATTR_PII_MASKED, true);
+  } else {
     span.setAttribute(ATTR_INPUT_MESSAGES_RECORDED_BY, RECORDED_BY_CALLER);
   }
 }

@@ -258,7 +258,9 @@ class TestProgressEmitHTTPSFailClosed:
 class TestVMModePEMTempFileWriteFailure:
     """Test that VM mode temp file write failures produce clear error messages."""
 
-    def test_pem_temp_file_write_failure_raises_clear_error(self, clear_tls_env, tmp_path):
+    def test_pem_temp_file_write_failure_raises_clear_error(
+        self, clear_tls_env, monkeypatch, tmp_path
+    ):
         """
         When TLS_*_PEM env vars are set but temp file write fails, the error
         should clearly state the write failure, not the generic "env vars must be set".
@@ -269,9 +271,12 @@ class TestVMModePEMTempFileWriteFailure:
         """
         from agent_engine_runner_shared.tls_client import _get_cert_path_from_env
 
-        # Set PEM env var (simulating VM mode with SecretKeyRef)
-        os.environ["TLS_CERT_PEM"] = (
-            "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----\n"
+        # Set PEM env var (simulating VM mode with SecretKeyRef). monkeypatch
+        # restores it, so the partial material does not leak into other
+        # modules' tests and make them order-dependent.
+        monkeypatch.setenv(
+            "TLS_CERT_PEM",
+            "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----\n",
         )
 
         # Mock mkstemp to raise OSError (simulating write failure)

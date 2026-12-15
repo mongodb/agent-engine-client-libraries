@@ -92,7 +92,9 @@ class TestRunConvertsStartupFailureExit:
         assert isinstance(server._startup_failure_error(), RuntimeError)
 
     @pytest.mark.asyncio
-    async def test_bind_failure_becomes_an_error(self, fake_uvicorn: dict[str, Any]) -> None:
+    async def test_bind_failure_becomes_an_error(
+        self, fake_uvicorn: dict[str, Any], plaintext_serving
+    ) -> None:
         server = _StartupTestServer()
 
         with pytest.raises(RuntimeError, match="listen socket could not be bound"):
@@ -101,7 +103,7 @@ class TestRunConvertsStartupFailureExit:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("exit_code", [1, 7])
     async def test_a_non_startup_system_exit_is_preserved(
-        self, fake_uvicorn: dict[str, Any], exit_code: int
+        self, fake_uvicorn: dict[str, Any], plaintext_serving, exit_code: int
     ) -> None:
         fake_uvicorn["exit_code"] = exit_code
         server = _StartupTestServer()
@@ -112,7 +114,9 @@ class TestRunConvertsStartupFailureExit:
         assert exc_info.value.code == exit_code
 
     @pytest.mark.asyncio
-    async def test_startup_error_is_reset_between_runs(self, fake_uvicorn: dict[str, Any]) -> None:
+    async def test_startup_error_is_reset_between_runs(
+        self, fake_uvicorn: dict[str, Any], plaintext_serving
+    ) -> None:
         server = _StartupTestServer()
         server._startup_error = RuntimeError("stale")
 
@@ -124,7 +128,9 @@ class TestRealUvicornStartupFailure:
     """End to end against the real uvicorn server."""
 
     @pytest.mark.asyncio
-    async def test_normal_startup_and_shutdown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_normal_startup_and_shutdown(
+        self, monkeypatch: pytest.MonkeyPatch, plaintext_serving
+    ) -> None:
         async def _stop_after_startup(self: Any) -> None:
             return None
 
@@ -136,14 +142,14 @@ class TestRealUvicornStartupFailure:
         assert server._startup_error is None
 
     @pytest.mark.asyncio
-    async def test_startup_hook_failure_raises_the_original_error(self) -> None:
+    async def test_startup_hook_failure_raises_the_original_error(self, plaintext_serving) -> None:
         server = _StartupTestServer(RuntimeError("startup hook exploded"))
 
         with pytest.raises(RuntimeError, match="startup hook exploded"):
             await server.run(host="127.0.0.1", port=_free_port())
 
     @pytest.mark.asyncio
-    async def test_bind_failure_raises_a_startup_error(self) -> None:
+    async def test_bind_failure_raises_a_startup_error(self, plaintext_serving) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
             held.bind(("127.0.0.1", 0))
             held.listen(1)
@@ -164,7 +170,11 @@ class TestLauncherIntegration:
     """A server startup-hook failure reaches the launcher's classified fatal path."""
 
     def test_startup_hook_failure_writes_termination_message(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+        self,
+        tmp_path: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        plaintext_serving,
     ) -> None:
         from agent_engine_runner_shared import launcher
 

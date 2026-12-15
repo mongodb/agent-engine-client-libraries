@@ -64,7 +64,15 @@ _SECRET_KEY_PATTERN = re.compile(
 # non-mongodb schemes remain uncovered — that shape is indistinguishable
 # from prose around a plain URL, and mongodb(+srv) is fully covered by the
 # greedy pattern below.
-_URL_USERINFO_PATTERN = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s]*@")
+# The optional group skips a scheme run without userinfo, so the scan stays linear.
+_URL_USERINFO_PATTERN = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*)(?:(://)[^/\s]*@)?")
+
+
+def _mask_url_userinfo(match: re.Match[str]) -> str:
+    if match.group(2) is None:
+        return match.group(0)
+    return f"{match.group(1)}://<redacted>:<redacted>@"
+
 
 # Malformed userinfo — passwords carrying an unescaped '@', space, '/', or an
 # embedded newline — matched greedily to the LAST '@' before a host-shaped
@@ -80,6 +88,54 @@ _MONGO_URI_USERINFO_GREEDY_PATTERN = re.compile(
     r"(mongodb(?:\+srv)?://)((?:(?!mongodb(?:\+srv)?://)[^\"'])*)@(?=[^\s@/?#\"'][^\s@?\"']*(?:[/?#:\s\"']|$))",
     re.IGNORECASE,
 )
+
+# Fail-closed net for userinfo the two patterns above cannot reach: an
+# unescaped '/' in the password ends _URL_USERINFO_PATTERN's run at the
+# authority's first '/', so the '@' — and the credentials before it — sit in
+# what a URL parser then reads as the path (urlsplit reports no userinfo and
+# would echo the raw value back). The net engages only on a token shaped
+# `scheme://user:prefix/tail@host`: the pre-path run must carry the userinfo
+# ':' separator. The text between that ':' and the next '/' is captured
+# because it is either a port or a password. An '@' after a non-'/' character
+# masks the token in both cases, so `https://host:8443/files/report@2x.png`
+# is masked whole on purpose: over-redaction costs a diagnostic, a leak is not
+# recoverable. An '@' that starts a path segment masks the token only when
+# that text is not all digits: `https://host:8443/@user/profile` is a port and
+# keeps its text, while `https://user:pass/@host` is masked. A digits-only
+# password before '/@' cannot be told from a port. An '@' inside that text
+# means the authority already had real userinfo, which the substitutions above
+# masked. Credential-free URLs without a ':' before the first '/' (a scoped
+# npm path such as `https://registry.npmjs.org/@types/node`) never engage the
+# net. Runs after the substitutions above, so a token still shaped
+# `scheme://a:b/c@d` here is one they could not match. The runs stop at
+# quotes and whitespace so a credential echoed inside a compact JSON body
+# does not fold later siblings into the mask. mongodb(+srv) is already
+# covered by the greedy pattern above, whose run crosses '/'.
+# Same optional-group shape as _URL_USERINFO_PATTERN, for the same linear-time reason.
+_UNREACHABLE_USERINFO_URL_PATTERN = re.compile(
+    r"(?i)\b[a-z][a-z0-9+.\-]*(?:://[^:/\s\"']*:([^/\s\"']*)/([^\s\"']*))?"
+)
+_USERINFO_TERMINATOR_PATTERN = re.compile(r"[^/]@")
+_PORT_PATTERN = re.compile(r"[0-9]+")
+
+
+def _mask_unreachable_userinfo_url(match: re.Match[str]) -> str:
+    after_colon = match.group(1)
+    if after_colon is None:
+        return match.group(0)
+    if _is_unreachable_userinfo(after_colon, match.group(2)):
+        return "<redacted-url>"
+    return match.group(0)
+
+
+def _is_unreachable_userinfo(after_colon: str, tail: str) -> bool:
+    if _USERINFO_TERMINATOR_PATTERN.search(tail):
+        return True
+    if "@" in tail and "@" not in after_colon and not _PORT_PATTERN.fullmatch(after_colon):
+        return True
+    # A kept token is not rescanned, so an embedded URL's userinfo must mask it whole.
+    scheme_start = tail.find("://")
+    return scheme_start >= 0 and "@" in tail[scheme_start + 3 :]
 
 
 # Credential formats that carry no key name, so only their own shape marks
@@ -140,7 +196,7 @@ def capture_exception(exc: BaseException, *, summary: str | None = None, **extra
     with sentry_sdk.push_scope() as scope:
         if summary:
             scope.set_extra("original_exception_type", type(exc).__name__)
-            scope.set_extra("original_exception_message", _redact_text(str(exc)))
+            scope.set_extra("original_exception_message", redact_text(str(exc)))
         for key, value in extra.items():
             scope.set_extra(key, _redact_value(value, key))
         sentry_sdk.capture_exception(captured_exc)
@@ -152,7 +208,7 @@ def capture_message(message: str, level: LogLevelStr = "error", **extra: Any) ->
     with sentry_sdk.push_scope() as scope:
         for key, value in extra.items():
             scope.set_extra(key, _redact_value(value, key))
-        sentry_sdk.capture_message(_redact_text(message), level=level)
+        sentry_sdk.capture_message(redact_text(message), level=level)
 
 
 def flush(timeout: float = 2.0) -> None:
@@ -186,7 +242,7 @@ def _before_send(event: Event, _hint: Hint) -> Event | None:
     event_data = cast(dict[str, Any], event)
     event_data["server_name"] = None
     if "message" in event_data:
-        event_data["message"] = _redact_text(str(event_data["message"]))
+        event_data["message"] = redact_text(str(event_data["message"]))
     for section in (
         "request",
         "user",
@@ -223,9 +279,9 @@ def _redact_value(value: Any, key: str | None = None) -> Any:
     if key and _SECRET_KEY_PATTERN.match(key) and isinstance(value, str) and value:
         return "<redacted>"
     if isinstance(value, str):
-        return _redact_text(value)
+        return redact_text(value)
     if isinstance(value, Path):
-        return _redact_text(str(value))
+        return redact_text(str(value))
     if isinstance(value, list):
         return [_redact_value(item) for item in value]
     if isinstance(value, dict):
@@ -272,7 +328,7 @@ def _redact_pem_private_keys(text: str) -> str:
     return "".join(pieces)
 
 
-def _redact_text(text: str) -> str:
+def redact_text(text: str) -> str:
     if not text:
         return text
 
@@ -280,18 +336,19 @@ def _redact_text(text: str) -> str:
     if _is_usable_home_dir(_HOME_DIR):
         redacted = redacted.replace(_HOME_DIR, "<home>")
     redacted = _MONGO_URI_USERINFO_GREEDY_PATTERN.sub(r"\1<redacted>:<redacted>@", redacted)
-    redacted = _URL_USERINFO_PATTERN.sub(r"\1<redacted>:<redacted>@", redacted)
+    redacted = _URL_USERINFO_PATTERN.sub(_mask_url_userinfo, redacted)
     redacted = _SECRET_INLINE_PATTERN.sub(_redact_inline_secret, redacted)
     redacted = _BEARER_PATTERN.sub(r"\1 <redacted>", redacted)
     redacted = _ATLAS_SERVICE_ACCOUNT_SECRET_PATTERN.sub("mdb_sa_sk_<redacted>", redacted)
     redacted = _OPENAI_STYLE_KEY_PATTERN.sub("sk-<redacted>", redacted)
+    redacted = _UNREACHABLE_USERINFO_URL_PATTERN.sub(_mask_unreachable_userinfo_url, redacted)
     return redacted
 
 
 def _exception_for_capture(exc: BaseException, summary: str | None) -> BaseException:
     if not summary:
         return exc
-    wrapped = RuntimeError(_redact_text(summary))
+    wrapped = RuntimeError(redact_text(summary))
     if exc.__traceback__ is not None:
         return wrapped.with_traceback(exc.__traceback__)
     return wrapped

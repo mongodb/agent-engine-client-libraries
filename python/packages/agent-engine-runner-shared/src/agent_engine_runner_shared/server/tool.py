@@ -28,7 +28,7 @@ from agent_engine_runner_shared.caller_trace import (
     trace_state_marks_runner_root,
 )
 from agent_engine_runner_shared.context import bind_log_execution_id
-from agent_engine_runner_shared.error_reporting import _redact_text
+from agent_engine_runner_shared.error_reporting import redact_text
 from agent_engine_runner_shared.guardrails_evaluator import evaluate_guardrail_check
 from agent_engine_runner_shared.hooks import (
     entrypoint_scope,
@@ -59,6 +59,9 @@ from agent_engine_runner_shared.server.chunk_types import (
 from agent_engine_runner_shared.server.metadata import applied_metadata_env, merge_metadata_env
 from agent_engine_runner_shared.server.oe_url import resolve_oe_url
 from agent_engine_runner_shared.server.owner_url import resolve_owner_url
+from agent_engine_runner_shared.server.request_validation import (
+    validation_errors_without_input,
+)
 from agent_engine_runner_shared.span_kinds import OPENINFERENCE_SPAN_KIND, OpenInferenceSpanKind
 from agent_engine_runner_shared.structured_logging import execution_output_scope
 from agent_engine_runner_shared.tool_api_error import (
@@ -208,7 +211,7 @@ def _safe_entrypoint_error_text(error: Exception) -> str:
     message already carries the actionable part ("Missing credentials"). The
     full detail still reaches the pod log via the warning above.
     """
-    text = _redact_text(f"{type(error).__name__}: {error}")
+    text = redact_text(f"{type(error).__name__}: {error}")
     for value in sorted(request_named_credential_values(), key=len, reverse=True):
         text = text.replace(value, "<redacted>")
     if len(text) > _MAX_ENTRYPOINT_ERROR_TEXT:
@@ -879,12 +882,7 @@ class ToolServer(ToolExecution, BaseServer):
             """Return useful validation details without reflecting request values."""
             return JSONResponse(
                 status_code=422,
-                content={
-                    "detail": [
-                        {key: error[key] for key in ("type", "loc", "msg") if key in error}
-                        for error in exc.errors()
-                    ]
-                },
+                content={"detail": validation_errors_without_input(exc.errors())},
             )
 
         @app.post("/execute", response_model=ToolPodExecuteResponse)
@@ -1241,7 +1239,7 @@ class ToolServer(ToolExecution, BaseServer):
         try:
             # The calling agent's span stores this prompt; the model span this
             # call produces would be a second copy of it.
-            with caller_records_conversation():
+            with caller_records_conversation(request.pii_masked):
                 # Usually a no-op after startup; keep any registry load inside
                 # the request's credential isolation, as with model execution
                 # below.
@@ -1355,7 +1353,7 @@ class ToolServer(ToolExecution, BaseServer):
             usage = None
             # The calling agent's span stores this prompt; the model span this
             # call produces would be a second copy of it.
-            with caller_records_conversation():
+            with caller_records_conversation(request.pii_masked):
                 # See the gate + metadata-env ordering rationale in
                 # _handle_invoke_llm above.
                 async with self._credential_isolation():

@@ -8,6 +8,9 @@ import {
   type ITenantRuntime,
   type RuntimeAgentConfig,
 } from "../../src/index.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 interface GraphWarmServer {
   createApp: () => FastifyInstance;

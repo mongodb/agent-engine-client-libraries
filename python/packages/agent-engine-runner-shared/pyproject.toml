@@ -1,6 +1,6 @@
 [project]
 name = "agent-engine-runner-shared"
-version = "0.11.18"
+version = "0.11.19"
 description = "Runner SDK - Framework-agnostic agent runtime"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -27,9 +27,9 @@ dependencies = [
     "jsonschema>=4.26.0",
     "sentry-sdk>=2.27.0",
     # BaseAgent protocol and AgentInput/AgentEvent models
-    "agent-engine-sdk==0.11.18",
+    "agent-engine-sdk==0.11.19",
     # Memory models and the MemoryClient HTTP client
-    "agent-engine-sdk-memory==0.11.18",
+    "agent-engine-sdk-memory==0.11.19",
     # Required for checkpoint message decoding (query/sessions endpoints)
     "msgpack>=1.0.0",
     # Required by guardrails_evaluator/regex.py for advanced regex matching
@@ -44,20 +44,27 @@ mongodb = [
     "motor>=3.0.0",
 ]
 tracing = [
-    "opentelemetry-api>=1.23.0",
+    # !=1.46.0: that release made get_logger keyword-only, which crashes the
+    # FastAPI telemetry ASGI middleware on every request (the agent never
+    # becomes ready); 1.46.1 restored the positional signature.
+    "opentelemetry-api>=1.23.0,!=1.46.0",
     "opentelemetry-sdk>=1.23.0",
-    "opentelemetry-exporter-otlp-proto-http>=1.20.0",
+    # 1.27.0 is the first release whose exporter accepts client_certificate_file and client_key_file.
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     "opentelemetry-instrumentation-httpx>=0.47b0",
 ]
 dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=0.24.0",
     "pyright>=1.1.390",
-    "ruff>=0.17.4",
+    "ruff>=0.17.6",
     "msgpack>=1.0.0",
     "pymongo>=4.0.0",
     "mongomock>=4.1.0",
     "debugpy>=1.8.0",
+    # Test-only: the TLS tests mint CA/leaf material with cryptography's
+    # x509 builder (they cannot shell out to openssl and stay portable).
+    "cryptography>=44.0.0",
 ]
 # Local-Kind-only debug hook. Not installed by default so
 # production/CI images never pull in a debugger; local debug-mode tooling

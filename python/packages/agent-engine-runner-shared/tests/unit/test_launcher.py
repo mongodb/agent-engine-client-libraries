@@ -718,7 +718,7 @@ class TestWriteTerminationMessage:
     ) -> None:
         # Filler pushes the credential's end near the 4KiB cutoff. With the
         # old bound-before-redact order this would truncate mid-credential
-        # before _redact_text ever saw the full userinfo shape, leaking a
+        # before redact_text ever saw the full userinfo shape, leaking a
         # partial secret.
         path = tmp_path / "termination-log"
         monkeypatch.setattr("agent_engine_runner_shared.launcher._TERMINATION_LOG_PATH", str(path))

@@ -36,6 +36,19 @@ logger = logging.getLogger(__name__)
 
 _SHUTDOWN_GRACE_PERIOD_ENV = "SHUTDOWN_GRACE_PERIOD_MS"
 
+# Platform-stamped by the Orchestration Engine at Run when it delivers the
+# workload-identity leaf. The stamp is authoritative: it serves mutual TLS
+# whatever the other markers say.
+_WORKLOAD_MTLS_SERVING_ENV = "AGENTIC_WORKLOAD_MTLS_SERVING"
+
+# Operator-set on oneshot fctr guests, whose kubelet probes HTTP against the
+# plaintext workload port. A separate workload type, not a fallback.
+_WORKLOAD_ONESHOT_ENV = "AGENTIC_WORKLOAD_ONESHOT"
+
+# Set by a local development stack on its runners, which hold no TLS material.
+# The platform never sets it.
+_WORKLOAD_ALLOW_PLAINTEXT_SERVING_ENV = "AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING"
+
 _APP_TITLES: dict[str, str] = {
     "aer": "Agent Execution Runtime (AER)",
     "tool": "Tool Executor Pod",
@@ -114,6 +127,63 @@ def _shutdown_grace_period_seconds() -> Optional[int]:
     if milliseconds <= 0:
         raise ValueError(f"{_SHUTDOWN_GRACE_PERIOD_ENV} must be a positive integer in milliseconds")
     return (milliseconds + 999) // 1000
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip() == "1"
+
+
+def _serving_ssl_arguments() -> Dict[str, Any]:
+    """Uvicorn ``ssl_*`` arguments for the inbound listener.
+
+    The serving stamp is authoritative: a stamped boot serves mutual TLS and
+    raises when the identity is missing, partial, empty, or unreadable, even
+    when the oneshot or plaintext marker is also set. An unstamped boot serves
+    plaintext only for a oneshot workload, whose kubelet probes the port over
+    HTTP, or behind the local-development marker with no ``TLS_*`` variable
+    set. The marker with any ``TLS_*`` variable set needs complete material.
+    Every other boot raises.
+
+    Rotation: this context is built once, when uvicorn starts, and this module
+    never reloads it, so cert-manager rotations of the mounted files are picked
+    up only on restart. The outbound client in ``tls_client.py`` rebuilds live
+    because it re-stats the mounted mtimes on every call and a dropped httpx
+    client costs one reconnect, while reloading the listener would tear down
+    the workload port the Orchestration Engine dials.
+    """
+    import ssl
+
+    from agent_engine_runner_shared.tls_client import materialized_tls_paths, tls_configured_in_env
+
+    if not _env_flag(_WORKLOAD_MTLS_SERVING_ENV):
+        if _env_flag(_WORKLOAD_ONESHOT_ENV):
+            return {}
+        if not _env_flag(_WORKLOAD_ALLOW_PLAINTEXT_SERVING_ENV):
+            raise RuntimeError(
+                "AGENTIC_WORKLOAD_MTLS_SERVING is not 1 and "
+                "AGENTIC_WORKLOAD_ALLOW_PLAINTEXT_SERVING is not 1: refusing to "
+                "serve the workload port over plaintext. Upgrade the project's "
+                "Orchestration Engine to an mTLS-capable release before running "
+                "this runner SDK (or run via `agentengine dev up` for local "
+                "development)."
+            )
+        if not tls_configured_in_env():
+            return {}
+
+    paths = materialized_tls_paths()
+    if paths is None:
+        raise RuntimeError(
+            "AGENTIC_WORKLOAD_MTLS_SERVING is set but no TLS material is mounted "
+            "(TLS_CERT_PATH/TLS_KEY_PATH/TLS_CA_CERT_PATH or TLS_*_PEM); refusing to "
+            "serve the workload port over plaintext when the Orchestration Engine "
+            "requires mutual TLS"
+        )
+    return {
+        "ssl_certfile": paths.cert,
+        "ssl_keyfile": paths.key,
+        "ssl_ca_certs": paths.ca,
+        "ssl_cert_reqs": ssl.CERT_REQUIRED,
+    }
 
 
 def build_uvicorn_log_config(*, structured: Optional[bool] = None) -> Dict[str, Any]:
@@ -437,6 +507,9 @@ class BaseServer(ABC):
             timeout_graceful_shutdown=(
                 _shutdown_grace_period_seconds() if self.mode_name == "aer" else None
             ),
+            **_serving_ssl_arguments(),
+            # Keep idle mTLS connections open longer than the gap between OE calls.
+            timeout_keep_alive=75,
         )
         self._startup_error = None
 

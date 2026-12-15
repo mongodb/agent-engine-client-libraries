@@ -37,6 +37,11 @@ import {
   type StreamingResult,
   type ToolsListResponse,
 } from "../models.js";
+import {
+  ExecutionCredential,
+  runWithExecutionCredential,
+  stripReservedCustomHeaders,
+} from "../execution_credential.js";
 import { NodeExecutionLogger } from "../node_logger.js";
 import { DRAIN_ABORT_REASON } from "./drain.js";
 import {
@@ -150,6 +155,8 @@ const REQUEST_TIMEOUT_MS = getRequestTimeout() * 1000;
 // Timeout for the capability advertise POST. Mirrors Python's
 // `_advertise_capabilities` `timeout=10.0`.
 const CAPABILITY_ADVERTISE_TIMEOUT_MS = 10_000;
+// Must match the header the Orchestration Engine reads on /agent/capabilities.
+const BOOT_TOKEN_HEADER = "X-Agent-Engine-Boot-Token";
 
 // Bounded wait for queued Memory writes before asking OE to release a finished
 // session. Mirrors the Python AER contract.
@@ -310,9 +317,19 @@ function getOwnerCallbackUrls(server: {
   return server.ownerCallbackUrl;
 }
 
+/**
+ * A finish latched by a completed turn, with the turn's credential: the
+ * release runs from the response's `finish` listener, outside the turn's
+ * frame, and `/finish` is a verified OE route.
+ */
+interface PendingSessionFinish {
+  callback: ExecutorCallbackRequest;
+  credential: ExecutionCredential | null;
+}
+
 function getPendingSessionFinishes(server: {
-  pendingSessionFinish?: Map<string, ExecutorCallbackRequest>;
-}): Map<string, ExecutorCallbackRequest> {
+  pendingSessionFinish?: Map<string, PendingSessionFinish>;
+}): Map<string, PendingSessionFinish> {
   if (!(server.pendingSessionFinish instanceof Map)) {
     server.pendingSessionFinish = new Map();
   }
@@ -507,7 +524,7 @@ export class AERServer extends BaseServer {
   private callbackDelivery = new CallbackDelivery();
   // Executions whose agent called finishSession() and completed normally;
   // drained by the /execute route once the response has been flushed.
-  pendingSessionFinish: Map<string, ExecutorCallbackRequest> = new Map();
+  pendingSessionFinish: Map<string, PendingSessionFinish> = new Map();
   private readonly durabilityOwnerId = newDurabilityOwnerId();
   // Per-execution builds whose caller gave up while the build was still running,
   // keyed by execution_id. The execution stays registered as drain work until
@@ -718,11 +735,23 @@ export class AERServer extends BaseServer {
       features,
     };
 
+    // The boot token proves to the OE which workspace this sandbox was booted
+    // for. It is sent only when the platform stamped one: an OE that does not
+    // check it ignores the header, and an older sandbox without one keeps
+    // advertising as before.
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const bootToken = process.env["AGENTIC_BOOT_TOKEN"] ?? "";
+    if (bootToken) {
+      headers[BOOT_TOKEN_HEADER] = bootToken;
+    }
+
     const url = `${oeUrl}/agent/capabilities`;
     const tlsOptions = getFetchOptionsWithTLS(url);
     const response = await fetchPlatform(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(CAPABILITY_ADVERTISE_TIMEOUT_MS),
       redirect: "manual",
@@ -786,11 +815,11 @@ export class AERServer extends BaseServer {
             request.headers,
           );
           const responseBody = AERExecuteResponseSchema.parse(result);
-          const finishCallback = getPendingSessionFinishes(this).get(
+          const pendingFinish = getPendingSessionFinishes(this).get(
             body.execution_id,
           );
           getPendingSessionFinishes(this).delete(body.execution_id);
-          if (finishCallback !== undefined) {
+          if (pendingFinish !== undefined) {
             // After the response is flushed, never before: the OE blocks on this
             // call and turns a transport error into a 502 that overwrites the
             // finished run's result. Guard on status too - an error thrown or a
@@ -798,7 +827,9 @@ export class AERServer extends BaseServer {
             reply.raw.once("finish", () => {
               if (reply.raw.statusCode < 400) {
                 void runWithExecutionOutput(body.execution_id, () =>
-                  this.releaseFinishedSession(body, finishCallback),
+                  runWithExecutionCredential(pendingFinish.credential, () =>
+                    this.releaseFinishedSession(body, pendingFinish.callback),
+                  ),
                 );
               }
             });
@@ -1090,6 +1121,33 @@ export class AERServer extends BaseServer {
       request.platform_api_owner_url,
       request.platform_api_url,
     );
+    // Read the per-turn credential once and drop it from the request, which
+    // is copied into logs, the attempt request, and callbacks. It is bound for
+    // the whole handler, not just the execution context: setup calls
+    // (registrations, attempt start) run before that context exists and the
+    // terminal callback runs after it, and both are verified OE routes.
+    const credential = ExecutionCredential.forOe(
+      request.execution_token,
+      request.platform_api_url,
+      ownerUrl,
+    );
+    delete request.execution_token;
+    if (request.custom_headers) {
+      request.custom_headers = stripReservedCustomHeaders(
+        request.custom_headers,
+      );
+    }
+    return runWithExecutionCredential(credential, () =>
+      this.doHandleExecuteBound(request, rootSpan, ownerUrl, credential),
+    );
+  }
+
+  private async doHandleExecuteBound(
+    request: ExecuteRequest,
+    rootSpan: Span | undefined,
+    ownerUrl: string | null,
+    credential: ExecutionCredential | null,
+  ): Promise<AERExecuteResponse> {
     const ownerUrlFailure: OwnerUrlFailureState = { failed: false };
 
     // Fail fast on a message supplied both top-level and inside payload,
@@ -1355,6 +1413,7 @@ export class AERServer extends BaseServer {
             userId: request.user_id,
             orgId: request.org_id,
             projectId: request.project_id,
+            credential,
           });
           logger.debug(
             "Created NodeExecutionLogger for session %s",
@@ -1458,6 +1517,7 @@ export class AERServer extends BaseServer {
                   new WorkflowClient(request.platform_api_url, {
                     signal: abortController.signal,
                   }),
+                  credential,
                 );
           // Ordered chunk delivery through one coalescing poster, started
           // only when the engine asked for it: a journal dispatch (the
@@ -1718,10 +1778,10 @@ export class AERServer extends BaseServer {
             // this /execute call and turns a transport error into a 502 that
             // overwrites the finished run's result, so the session's pods
             // must not be killed before the response is delivered.
-            getPendingSessionFinishes(this).set(
-              request.execution_id,
-              completedCallback,
-            );
+            getPendingSessionFinishes(this).set(request.execution_id, {
+              callback: completedCallback,
+              credential,
+            });
           }
           journalReason = "completed";
           return { status: "completed", result: executionOutcome.content };

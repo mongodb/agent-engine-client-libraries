@@ -18,6 +18,9 @@ import {
 import { RuntimeAgentConfig } from "../../src/agent_config.js";
 import type { LLMStreamChunk, LLMPodInvokeRequest } from "../../src/index.js";
 import type * as MetadataModule from "../../src/server/metadata.js";
+import { mountServingMaterial } from "./serving_tls_fixture.js";
+
+mountServingMaterial();
 
 const hoisted = vi.hoisted(() => ({ metadataDir: "" }));
 

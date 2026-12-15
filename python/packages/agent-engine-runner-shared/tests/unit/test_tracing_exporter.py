@@ -642,6 +642,39 @@ def test_setup_tracing_omits_otlp_when_no_endpoint_configured(
     assert not mock_otlp_cls.called
 
 
+def test_setup_tracing_passes_tls_arguments_to_the_otlp_exporter(
+    monkeypatch, isolated_tracer_provider, fake_platform_exporter, tmp_path
+):
+    """An https intake endpoint hands the mounted material to OTLPSpanExporter
+    itself.
+
+    ``fake_platform_exporter`` stamps OE_URL at host ``oe``, which is what
+    marks the OTLP endpoint as the platform intake — a different host gets no
+    material. setup_tracing() catches any exporter-construction failure and
+    only logs, so a dropped or renamed argument would silently disable https
+    export while every other test stayed green.
+    """
+    for name in ("tls.crt", "tls.key", "ca.crt"):
+        (tmp_path / name).write_bytes(b"-----BEGIN CERTIFICATE-----")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://oe:4319/v1/traces")
+    monkeypatch.setenv("TLS_CERT_PATH", str(tmp_path / "tls.crt"))
+    monkeypatch.setenv("TLS_KEY_PATH", str(tmp_path / "tls.key"))
+    monkeypatch.setenv("TLS_CA_CERT_PATH", str(tmp_path / "ca.crt"))
+    mock_otlp_cls = MagicMock(return_value=MagicMock(spec=SpanExporter))
+    monkeypatch.setattr(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter",
+        mock_otlp_cls,
+    )
+
+    isolated_tracer_provider.setup_tracing(service_name="svc-otlp-tls")
+
+    mock_otlp_cls.assert_called_once_with(
+        certificate_file=str(tmp_path / "ca.crt"),
+        client_certificate_file=str(tmp_path / "tls.crt"),
+        client_key_file=str(tmp_path / "tls.key"),
+    )
+
+
 def test_setup_tracing_sends_to_platform_and_otlp_when_configured(
     monkeypatch, isolated_tracer_provider, fake_platform_exporter
 ):

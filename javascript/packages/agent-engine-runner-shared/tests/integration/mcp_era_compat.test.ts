@@ -23,6 +23,8 @@ import {
   RuntimeMCPConfigSchema,
   callMcpTool,
   discoverMcpTools,
+  parseMcpLock,
+  reconcileMcpTools,
 } from "../../src/index.js";
 
 type Era = "modern" | "legacy";
@@ -319,6 +321,90 @@ async function discoverAndCall(url: string): Promise<unknown> {
 
   return (result.content[0] as { text?: unknown } | undefined)?.text;
 }
+
+async function buildFromLockAndCall(url: string): Promise<unknown> {
+  const config = RuntimeMCPConfigSchema.parse({ servers: { era: {} } });
+  const lock = parseMcpLock(
+    JSON.stringify({
+      version: 1,
+      servers: [
+        {
+          name: "era",
+          url,
+          resource: url,
+          tools: [
+            {
+              name: TOOL.name,
+              description: TOOL.description,
+              input_schema: TOOL.inputSchema,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const bindings = await reconcileMcpTools(config, lock);
+  expect(bindings.map((binding) => binding.sdkToolName)).toEqual([
+    "era__annotate",
+  ]);
+  const binding = bindings[0];
+  if (binding === undefined) throw new Error("expected a lock-built binding");
+  const result = await callMcpTool(binding, { text: "hello" });
+  return (result.content[0] as { text?: unknown } | undefined)?.text;
+}
+
+describe("lock-built MCP tools across protocol eras", () => {
+  test.each([
+    ["modern", "modern-result", "2026-07-28"],
+    ["legacy", "legacy-result", "2025-11-25"],
+  ] as const)(
+    "builds without listing and calls a %s server",
+    async (era, expectedText, expectedVersion) => {
+      const { server, url, requests } = await startEraServer(era);
+      servers.push(server);
+
+      const text = await buildFromLockAndCall(url);
+
+      expect(text).toBe(expectedText);
+      const methods = requests.map((request) => request.method);
+      expect(methods).not.toContain("tools/list");
+      const calls = requests.filter(
+        (request) => request.method === "tools/call",
+      );
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.protocolVersion).toBe(expectedVersion);
+    },
+  );
+
+  test("making the lock-built tools contacts no server", async () => {
+    const { server, url, requests } = await startEraServer("modern");
+    servers.push(server);
+    const config = RuntimeMCPConfigSchema.parse({ servers: { era: {} } });
+    const lock = parseMcpLock(
+      JSON.stringify({
+        version: 1,
+        servers: [
+          {
+            name: "era",
+            url,
+            resource: url,
+            tools: [
+              {
+                name: TOOL.name,
+                description: "",
+                input_schema: TOOL.inputSchema,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    await reconcileMcpTools(config, lock);
+
+    expect(requests).toEqual([]);
+  });
+});
 
 describe("MCP protocol-era compatibility", () => {
   test("negotiates 2026-07-28 and attributes it to the tool call", async () => {

@@ -10,6 +10,9 @@ only be marked on its ``tool_result`` block, and Anthropic rejects a breakpoint
 nested inside one.
 """
 
+import os
+import subprocess
+import sys
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -40,6 +43,35 @@ class TestAnthropicCache:
     def test_ignores_other_providers(self):
         assert matches(MagicMock()) is False
         assert matches(MagicMock()) is False
+
+    def test_matches_does_not_import_langchain_anthropic(self):
+        """Importing the tool-pod adapter path and calling matches() stays cold.
+
+        Runs in a fresh interpreter so either a module-scope or an in-function
+        import of ``langchain_anthropic`` anywhere along the provider-call path
+        fails the test.
+        """
+        script = (
+            "import sys; "
+            "from agent_engine_sdk_langgraph import anthropic_cache, llm_adapter, provider_call; "
+            "assert llm_adapter is not None; "
+            "assert anthropic_cache.matches(object()) is False; "
+            "provider_call.prepare_provider_call(object(), [], {}); "
+            "assert 'langchain_anthropic' not in sys.modules, 'langchain_anthropic was imported'"
+        )
+        env = dict(os.environ)
+        pythonpath_entries = [p for p in sys.path if p]
+        if env.get("PYTHONPATH"):
+            pythonpath_entries.append(env["PYTHONPATH"])
+        env["PYTHONPATH"] = os.pathsep.join(pythonpath_entries)
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
 
     def test_detects_anthropic_client_through_runnable_binding(self):
         model = self._anthropic()

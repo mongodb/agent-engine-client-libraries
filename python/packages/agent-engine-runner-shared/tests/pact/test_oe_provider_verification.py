@@ -294,6 +294,8 @@ TOOL_STATES = {
     "the tool pod list is unavailable": "list_unavailable",
     "the tool pod tool execution fails": "tool_fails",
     "the tool pod external API call is rate limited": "tool_fails_classified",
+    "the tool pod needs a wider scope": "auth_needs_scope",
+    "the tool pod rejects the delegated token": "auth_token_rejected",
     "the tool pod llm invocation fails": "llm_fails",
     "the tool pod guardrail check is unavailable": "guardrail_fails",
 }
@@ -355,6 +357,18 @@ def test_tool_pod_provider_contract(monkeypatch: pytest.MonkeyPatch):
                     classification="RATE_LIMITED",
                     http_status=429,
                     retryable=True,
+                ),
+            )
+        if _tool_state["mode"] in ("auth_needs_scope", "auth_token_rejected"):
+            from agent_engine_runner_shared.models import ToolPodAuthOutcome
+
+            needs_scope = _tool_state["mode"] == "auth_needs_scope"
+            return ToolPodExecuteResponse(
+                status="error",
+                error="the upstream refused the credential",
+                auth_outcome=ToolPodAuthOutcome(
+                    kind="needs_scope" if needs_scope else "token_rejected",
+                    scopes=["repo:write"] if needs_scope else None,
                 ),
             )
         return await _orig_tool_execute(self, request)

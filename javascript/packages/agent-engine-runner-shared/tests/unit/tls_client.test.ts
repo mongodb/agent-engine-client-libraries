@@ -22,6 +22,7 @@ import { join } from "node:path";
 import {
   fetchPlatform,
   getFetchOptionsWithTLS,
+  isPlatformIntakeURL,
   closeAllTLSAgents,
   TLS_AGENT_CACHE_MAX_ENTRIES,
 } from "../../src/tls_client.js";
@@ -41,6 +42,7 @@ describe("tls_client", () => {
     delete process.env.TLS_CERT_PEM;
     delete process.env.TLS_KEY_PEM;
     delete process.env.TLS_CA_CERT_PEM;
+    delete process.env.OE_URL;
 
     // Close any cached agents from previous tests
     closeAllTLSAgents();
@@ -98,6 +100,59 @@ describe("tls_client", () => {
       expect(
         suppressedContext ? isTracingSuppressed(suppressedContext) : false,
       ).toBe(true);
+    });
+  });
+
+  describe("isPlatformIntakeURL", () => {
+    const OE_URL = "https://oe:8443";
+
+    beforeEach(() => {
+      process.env.OE_URL = OE_URL;
+    });
+
+    it("matches the OE host across port, path, and userinfo", () => {
+      expect(isPlatformIntakeURL("https://oe:4319/v1/traces")).toBe(true);
+      expect(isPlatformIntakeURL("https://oe/v1/traces")).toBe(true);
+      expect(isPlatformIntakeURL("https://svc:cred@oe:4319/v1/traces")).toBe(
+        true,
+      );
+    });
+
+    it("matches the OE host case-insensitively", () => {
+      process.env.OE_URL = "https://OE:8443";
+      expect(isPlatformIntakeURL("https://oe:4319/v1/traces")).toBe(true);
+    });
+
+    it("rejects a different host", () => {
+      expect(isPlatformIntakeURL("https://otlp.example.com/v1/traces")).toBe(
+        false,
+      );
+      expect(isPlatformIntakeURL("https://oe.example.com/v1/traces")).toBe(
+        false,
+      );
+    });
+
+    it("rejects every endpoint when OE_URL is unset", () => {
+      delete process.env.OE_URL;
+      expect(isPlatformIntakeURL("https://oe:4319/v1/traces")).toBe(false);
+    });
+
+    it.each(["not-a-url", "http://[::1", "oe:8443"])(
+      "rejects an OE_URL that proves no host: %s",
+      (oeUrl) => {
+        process.env.OE_URL = oeUrl;
+        expect(isPlatformIntakeURL("https://oe:4319/v1/traces")).toBe(false);
+      },
+    );
+
+    it("rejects an unparseable endpoint", () => {
+      expect(isPlatformIntakeURL("not-a-url")).toBe(false);
+      expect(isPlatformIntakeURL("https://[::1")).toBe(false);
+    });
+
+    it("rejects two host-less values instead of matching them vacuously", () => {
+      process.env.OE_URL = "oe:8443";
+      expect(isPlatformIntakeURL("oe:4319")).toBe(false);
     });
   });
 

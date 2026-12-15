@@ -26,6 +26,10 @@ from agent_engine_runner_shared.caller_trace import (
     merge_runner_root_trace_state,
     runner_rooted_trace_active,
 )
+from agent_engine_runner_shared.execution_credential import (
+    EXECUTION_TOKEN_HEADER,
+    apply_execution_credential,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,16 +78,32 @@ def _propagate_without_http_span(request: httpx.Request) -> Iterator[None]:
         yield
 
 
+# Every runner -> OE client is one of these two classes, so the per-turn
+# credential is attached here once rather than at each call site; a route added
+# later is covered without remembering to pass it.
 class _PlatformHTTPClient(httpx.Client):
     def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        _apply_credential_without_redirects(request, kwargs)
         with _propagate_without_http_span(request):
             return super().send(request, **kwargs)
 
 
 class _PlatformAsyncHTTPClient(httpx.AsyncClient):
     async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        _apply_credential_without_redirects(request, kwargs)
         with _propagate_without_http_span(request):
             return await super().send(request, **kwargs)
+
+
+def _apply_credential_without_redirects(
+    request: httpx.Request, send_kwargs: dict[str, Any]
+) -> None:
+    # httpx follows redirects below send() and strips only Authorization on a
+    # cross-origin hop, so a followed 3xx would carry the token to whatever
+    # host the Location names. A request holding it returns the 3xx instead.
+    apply_execution_credential(request.headers, request.url)
+    if EXECUTION_TOKEN_HEADER in request.headers:
+        send_kwargs["follow_redirects"] = False
 
 
 def _get_cert_path_from_env(cert_type: str) -> str:
@@ -163,7 +183,7 @@ def _get_cert_path_from_env(cert_type: str) -> str:
         ) from e
 
 
-def _uses_https(base_url: str) -> bool:
+def uses_https(base_url: str) -> bool:
     """Whether ``base_url`` is HTTPS, decided on the normalized scheme.
 
     ``httpx.URL`` lowercases the scheme, so ``HTTPS://…`` is HTTPS. Deciding on
@@ -174,6 +194,84 @@ def _uses_https(base_url: str) -> bool:
     the same normalization.
     """
     return httpx.URL(base_url).scheme == "https"
+
+
+@dataclass(frozen=True)
+class TLSMaterialPaths:
+    """Materialized paths for the mounted TLS identity.
+
+    ``cert``/``key`` identify this component; ``ca`` is the project CA that
+    both directions of a platform link verify against.
+    """
+
+    cert: str
+    key: str
+    ca: str
+
+
+_TLS_ENV_VARS = (
+    "TLS_CERT_PATH",
+    "TLS_KEY_PATH",
+    "TLS_CA_CERT_PATH",
+    "TLS_CERT_PEM",
+    "TLS_KEY_PEM",
+    "TLS_CA_CERT_PEM",
+)
+
+
+def tls_configured_in_env() -> bool:
+    """Whether any TLS path or PEM variable is set, even a partial mount."""
+    return any(os.environ.get(name) for name in _TLS_ENV_VARS)
+
+
+def _require_readable_material(label: str, path: str) -> None:
+    """Refuse a configured TLS file that is missing, unreadable, or empty.
+
+    Configured-but-broken material is not "no TLS at all": reading it as absent
+    would serve plaintext in a deployed workspace, and handing it to uvicorn
+    would fail later with an opaque error. ``read(1)`` distinguishes an empty
+    file from a populated one without loading a private key into memory.
+    """
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read(1)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Configured TLS {label} file at {path!r} cannot be read: {exc}. "
+            "Refusing to serve or connect with an incomplete identity."
+        ) from exc
+    if not content:
+        raise RuntimeError(
+            f"Configured TLS {label} file at {path!r} is empty. "
+            "Refusing to serve or connect with an incomplete identity."
+        )
+
+
+def materialized_tls_paths() -> Optional[TLSMaterialPaths]:
+    """Paths for the mounted TLS material, or ``None`` when nothing is mounted.
+
+    Reads the standard TLS_CERT_PATH/TLS_KEY_PATH/TLS_CA_CERT_PATH mounts and,
+    failing those (VM mode), the TLS_*_PEM env vars materialized to temp files.
+    A partial mount, or a configured mount whose file is missing, unreadable,
+    or empty, raises: serving or connecting with an incomplete identity is the
+    one state this module never allows. Callers that need TLS fail closed on
+    ``None``.
+    """
+    cert = _get_cert_path_from_env("CERT")
+    key = _get_cert_path_from_env("KEY")
+    ca = _get_cert_path_from_env("CA_CERT")
+    if not (cert or key or ca):
+        return None
+    if not (cert and key and ca):
+        raise RuntimeError(
+            "Partial TLS configuration: all three env vars must be set when any one is set "
+            f"(TLS_CERT_PATH or TLS_CERT_PEM={cert!r}, TLS_KEY_PATH or TLS_KEY_PEM="
+            f"{key!r}, TLS_CA_CERT_PATH or TLS_CA_CERT_PEM={ca!r})"
+        )
+    _require_readable_material("certificate", cert)
+    _require_readable_material("private key", key)
+    _require_readable_material("CA certificate", ca)
+    return TLSMaterialPaths(cert=cert, key=key, ca=ca)
 
 
 def create_httpx_client_with_tls(
@@ -211,7 +309,7 @@ def create_httpx_client_with_tls(
     """
     # HTTP URLs don't need TLS configuration
     pool_kwargs: dict[str, Any] = {} if limits is None else {"limits": limits}
-    if not _uses_https(base_url):
+    if not uses_https(base_url):
         return _PlatformHTTPClient(
             timeout=timeout, base_url=base_url if set_base_url else "", **pool_kwargs
         )
@@ -522,7 +620,7 @@ async def create_async_httpx_client_with_tls(
         ValueError: If HTTPS is used but TLS configuration is incomplete
     """
     # HTTP URLs don't need TLS configuration
-    if not _uses_https(base_url):
+    if not uses_https(base_url):
         return _PlatformAsyncHTTPClient(timeout=timeout)
 
     # HTTPS URLs require mTLS configuration for AER→OE communication.

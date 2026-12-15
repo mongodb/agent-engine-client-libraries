@@ -17,6 +17,10 @@ import {
   W3CTraceContextPropagator,
 } from "@opentelemetry/core";
 import { Agent as UndiciAgent } from "undici";
+import {
+  applyExecutionCredential,
+  EXECUTION_TOKEN_HEADER,
+} from "./execution_credential.js";
 import { getLogger } from "./logger.js";
 import {
   activeTraceIsRunnerRooted,
@@ -57,10 +61,23 @@ export function fetchPlatform(
   const headers = {
     ...((init.headers as Record<string, string> | undefined) ?? {}),
   };
+  // Every runner -> OE call goes through here, so the per-turn credential is
+  // attached once rather than at each call site; a route added later is
+  // covered without remembering to pass it.
+  applyExecutionCredential(headers, url);
   injectPlatformTraceHeaders(headers, activeContext);
+  // fetch strips only Authorization on a cross-origin redirect, so a followed
+  // 3xx would carry the token to whatever host the Location names. A request
+  // holding it returns the 3xx instead; a caller's stricter "error" stays.
+  const pinRedirect =
+    EXECUTION_TOKEN_HEADER in headers && init.redirect !== "error";
 
   return context.with(suppressTracing(activeContext), () =>
-    fetchImpl(url, { ...init, headers }),
+    fetchImpl(url, {
+      ...init,
+      headers,
+      ...(pinRedirect ? { redirect: "manual" as const } : {}),
+    }),
   );
 }
 
@@ -160,6 +177,73 @@ function getCertContentFromEnv(certType: string): string {
   }
 
   return pemContent;
+}
+
+export interface TLSMaterialContent {
+  cert: string;
+  key: string;
+  ca: string;
+}
+
+/** Decided from the env names, so a mount with empty files fails closed instead of reading as no TLS. */
+export function tlsConfiguredInEnv(): boolean {
+  return Boolean(
+    process.env["TLS_CERT_PATH"] ||
+    process.env["TLS_CERT_PEM"] ||
+    process.env["TLS_KEY_PATH"] ||
+    process.env["TLS_KEY_PEM"] ||
+    process.env["TLS_CA_CERT_PATH"] ||
+    process.env["TLS_CA_CERT_PEM"],
+  );
+}
+
+/** Mounted TLS material; a missing or partial mount throws, so the listener never serves an incomplete or plaintext identity. */
+export function servingTLSMaterial(): TLSMaterialContent {
+  if (!tlsConfiguredInEnv()) {
+    throw new Error(
+      "Mutual TLS is required but no TLS material is mounted " +
+        "(TLS_CERT_PATH/TLS_KEY_PATH/TLS_CA_CERT_PATH or TLS_*_PEM)",
+    );
+  }
+  const cert = getCertContentFromEnv("CERT");
+  const key = getCertContentFromEnv("KEY");
+  const ca = getCertContentFromEnv("CA_CERT");
+  if (!cert || !key || !ca) {
+    throw new Error(
+      `Partial or empty TLS configuration: all three env vars must be set and ` +
+        `non-empty when any one is set ` +
+        `(TLS_CERT_PATH or TLS_CERT_PEM, TLS_KEY_PATH or TLS_KEY_PEM, ` +
+        `TLS_CA_CERT_PATH or TLS_CA_CERT_PEM)`,
+    );
+  }
+  return { cert, key, ca };
+}
+
+/**
+ * Whether `url` names the platform OTLP intake, decided by host name.
+ *
+ * The project CA and this workload's leaf are a client identity for the
+ * project mTLS trust domain. Only the intake the platform stamps in `OE_URL`
+ * may receive them: presenting them to a tenant-declared collector would hand
+ * that collector the project's identity and replace its trust store with the
+ * project CA. Port, path, userinfo, and host case are not part of the
+ * identity, and a value that is missing, unparseable, or yields no host
+ * proves no intake, so the material stays home.
+ */
+export function isPlatformIntakeURL(url: string): boolean {
+  const oeUrl = (process.env["OE_URL"] ?? "").trim();
+  if (!oeUrl) return false;
+  let endpointHost: string;
+  let intakeHost: string;
+  try {
+    // URL lowercases host names, so the comparison is case-insensitive.
+    endpointHost = new URL(url).hostname;
+    intakeHost = new URL(oeUrl).hostname;
+  } catch {
+    return false;
+  }
+  if (!endpointHost || !intakeHost) return false;
+  return endpointHost === intakeHost;
 }
 
 /**

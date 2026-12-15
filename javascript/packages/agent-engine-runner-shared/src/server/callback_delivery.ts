@@ -1,5 +1,10 @@
 /** Process-local executor callback delivery and redelivery. */
 
+import {
+  getExecutionCredential,
+  runWithExecutionCredential,
+  type ExecutionCredential,
+} from "../execution_credential.js";
 import { runWithLogCorrelation } from "../log_correlation.js";
 import type { ExecutorCallbackRequest } from "../models.js";
 import { getLogger } from "../logger.js";
@@ -13,6 +18,11 @@ const CALLBACK_RETRY_MAX_DELAY_MS = 5_000;
 interface PendingCallback {
   oeUrl: string;
   callback: ExecutorCallbackRequest;
+  /**
+   * Captured from the sending turn: redelivery outlives that turn's frame and
+   * `/executor/callback` verifies the credential.
+   */
+  credential: ExecutionCredential | null;
 }
 
 function callbackKey(callback: ExecutorCallbackRequest): string | null {
@@ -104,6 +114,17 @@ export class CallbackDelivery {
         );
         return;
       }
+      if (key !== null && this.refreshedDuringAttempt(key, pending)) {
+        // This attempt already captured the previous credential. A 401 from
+        // that token is final, so leaving the refresh in the map with no
+        // retry task would drop the terminal result.
+        this.startRedelivery(key, callback.execution_id);
+        logger.warn(
+          { err: error, execution_id: callback.execution_id },
+          "Retrying callback with the credential stored during this attempt",
+        );
+        return;
+      }
       logger.error(
         { err: error, execution_id: callback.execution_id },
         key !== null
@@ -112,7 +133,11 @@ export class CallbackDelivery {
       );
     }
 
-    if (pending !== null && key !== null && this.pending.get(key) === pending) {
+    if (pending !== null && key !== null) {
+      // reserve() replaces only the credential, and only for an equal payload.
+      // A success has delivered that payload, including when a refresh stored
+      // a new object while the POST was in flight. An identity check would
+      // leave that object pending and block session release.
       this.pending.delete(key);
     }
   }
@@ -152,7 +177,7 @@ export class CallbackDelivery {
       return null;
     }
 
-    const pending = { oeUrl, callback };
+    const pending = { oeUrl, callback, credential: getExecutionCredential() };
     const existing = this.pending.get(key);
     if (existing !== undefined) {
       if (
@@ -163,6 +188,15 @@ export class CallbackDelivery {
           { execution_id: executionId },
           "Refusing to replace conflicting callback",
         );
+      } else if (existing.credential?.token !== pending.credential?.token) {
+        // A later dispatch of this same callback carries a new per-turn
+        // token. Redelivery reads the stored credential, and a 401 from the
+        // token it replaces is final, so the retained callback has to
+        // present the new one or the terminal result is dropped.
+        this.pending.set(key, {
+          ...existing,
+          credential: pending.credential,
+        });
       }
       return null;
     }
@@ -195,12 +229,14 @@ export class CallbackDelivery {
       const pending = this.pending.get(key);
       if (pending === undefined) return;
       try {
-        await postWithRetries(
-          `${pending.oeUrl}/executor/callback`,
-          pending.callback,
-          null,
-          null,
-          signal,
+        await runWithExecutionCredential(pending.credential, () =>
+          postWithRetries(
+            `${pending.oeUrl}/executor/callback`,
+            pending.callback,
+            null,
+            null,
+            signal,
+          ),
         );
       } catch (error) {
         if (signal.aborted) return;
@@ -212,16 +248,39 @@ export class CallbackDelivery {
           );
           continue;
         }
+        // The POST used the credential captured for this attempt. A refresh
+        // stored during it still has to be sent; the old token's 401 will not
+        // be retried on its own.
+        if (this.pending.get(key) !== pending && this.pending.has(key)) {
+          logger.warn(
+            { err: error, execution_id: executionId },
+            "Retrying callback with the credential stored during this attempt",
+          );
+          continue;
+        }
         logger.error(
           { err: error, execution_id: executionId },
           "Dropping callback after a non-retryable redelivery error",
         );
-        if (this.pending.get(key) === pending) this.pending.delete(key);
+        this.pending.delete(key);
         return;
       }
 
-      if (this.pending.get(key) === pending) this.pending.delete(key);
+      // Accepted payload. Also drop a credential refresh stored during the
+      // POST, or the entry stays pending and session release never runs.
+      this.pending.delete(key);
       return;
     }
+  }
+
+  private refreshedDuringAttempt(
+    key: string,
+    pending: PendingCallback | null,
+  ): boolean {
+    return (
+      pending !== null &&
+      this.pending.get(key) !== pending &&
+      this.pending.has(key)
+    );
   }
 }

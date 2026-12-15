@@ -14,7 +14,7 @@ import math
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from agent_engine_sdk.models import (
     LLMInvocationOptions,
@@ -317,6 +317,18 @@ class ExecuteRequest(BaseModel):
             "set."
         ),
     )
+    # exclude/repr keep the secret out of model_dump, reprs, and anything that
+    # serializes the request onward; the AER clears it once it has read it.
+    execution_token: Optional[str] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "Per-turn Orchestration Engine credential. The runner presents it "
+            "on its callbacks to that engine and nowhere else. Absent from an "
+            "engine that mints none."
+        ),
+    )
     # `message` resolution (promote payload["message"] when the top level is
     # empty; reject when both are set) lives in the AER, the only component that
     # unpacks the opaque payload — see agent_engine_runner_shared.server.aer. Keeping it out
@@ -529,6 +541,14 @@ class ToolAuthorization(BaseModel):
         description="Token expiry as Unix seconds",
         json_schema_extra={"format": "int64"},
     )
+    resource: Optional[str] = Field(
+        default=None, description="Resource the delegated token is bound to"
+    )
+    generation: Optional[int] = Field(
+        default=None,
+        description="Broker generation of the delegated token",
+        json_schema_extra={"format": "int64"},
+    )
 
 
 class ToolPodExecuteRequest(BaseModel):
@@ -606,6 +626,17 @@ class ToolPodExecuteRequest(BaseModel):
         return arguments
 
 
+class ToolPodAuthOutcome(BaseModel):
+    """Report that the delegated credential, not the tool, caused the failure."""
+
+    kind: Literal["needs_scope", "token_rejected"] = Field(
+        ..., description="Credential failure kind"
+    )
+    scopes: Optional[List[str]] = Field(
+        default=None, description="Scopes the credential needs, for needs_scope"
+    )
+
+
 class ToolPodExecuteResponse(BaseModel):
     """Response from Tool Pod execution."""
 
@@ -627,6 +658,10 @@ class ToolPodExecuteResponse(BaseModel):
     )
     tool_api_error: Optional[ToolAPIError] = Field(
         default=None, description="Structured external API failure classification"
+    )
+    auth_outcome: Optional[ToolPodAuthOutcome] = Field(
+        default=None,
+        description="Set on a status error response when the delegated credential caused it",
     )
 
 
@@ -841,6 +876,10 @@ class LLMPodInvokeRequest(BaseModel):
     step_number: Optional[int] = Field(
         default=None, ge=0, description="Step number in execution sequence"
     )
+    pii_masked: bool = Field(
+        default=False,
+        description="The OE masked PII in the arguments, so the span records the prompt it sends",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -855,7 +894,10 @@ class LLMPodInvokeRequest(BaseModel):
         # step_number is routing metadata, not an LLM argument — keep it out
         # of the arguments bag a flat sender would otherwise pour it into.
         step_number = payload.pop("step_number", None)
+        pii_masked = payload.pop("pii_masked", None)
         out: dict[str, Any] = {"execution_id": execution_id, "arguments": payload}
+        if pii_masked is not None:
+            out["pii_masked"] = pii_masked
         if platform_trace_id is not None:
             out["platform_trace_id"] = platform_trace_id
         if step_number is not None:

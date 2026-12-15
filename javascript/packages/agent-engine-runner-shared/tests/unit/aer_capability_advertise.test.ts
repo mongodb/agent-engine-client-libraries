@@ -142,6 +142,35 @@ describe("AER capability advertise", () => {
     expect(server.capabilitiesAdvertised).toBe(true);
   });
 
+  // An empty header would read to the OE as a malformed credential, so a
+  // sandbox booted without a token must send no header at all.
+  test.each([
+    ["stamped-boot-token", "stamped-boot-token"],
+    ["", undefined],
+  ])(
+    "boot token env %j is presented as header %j",
+    async (bootToken, expectedHeader) => {
+      writeAgentYaml("entrypoint: config.agent:app\n");
+      const server = makeServer(loadRuntimeAgentConfig());
+      vi.stubEnv("AGENTIC_BOOT_TOKEN", bootToken);
+
+      let capturedHeaders: Record<string, string> | undefined;
+      const fetchMock = vi.fn(
+        async (_url: string | URL, init?: RequestInit) => {
+          capturedHeaders = init?.headers as Record<string, string>;
+          return jsonResponse(200);
+        },
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await server.advertiseCapabilities("http://oe:8000", "ws-test");
+
+      expect(capturedHeaders?.["X-Agent-Engine-Boot-Token"]).toBe(
+        expectedHeader,
+      );
+    },
+  );
+
   test("omitted feature flags are not sent, but owner_callback_fallback is always injected", async () => {
     writeAgentYaml("entrypoint: config.agent:app\nfeatures:\n  memory: true\n");
     const cfg = loadRuntimeAgentConfig();

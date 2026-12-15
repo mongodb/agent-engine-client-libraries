@@ -5,6 +5,7 @@ import dataclasses
 import functools
 import inspect
 import json
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -3577,7 +3578,7 @@ def test_mcp_tool_schema_without_a_type_is_offered_as_an_object(
     assert tool.params_json_schema == {"type": "object", "properties": {}}
 
 
-def test_tool_pod_builds_the_agent_without_discovering_mcp_tools(
+def test_tool_pod_builds_the_agent_without_building_mcp_tools(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     _atlas_mcp_server(monkeypatch, tmp_path)
@@ -3587,7 +3588,7 @@ def test_tool_pod_builds_the_agent_without_discovering_mcp_tools(
         raise AssertionError("the Tool Pod resolves MCP calls from agent.yaml")
 
     monkeypatch.setattr(
-        "agent_engine_sdk_openai_agents.app.discover_mcp_tools", unexpected
+        "agent_engine_sdk_openai_agents.app.build_mcp_tools", unexpected
     )
     native = ScriptedNativeModel([text_item("unused")])
     app = App(app_name="support")
@@ -4395,3 +4396,55 @@ async def test_guardrails_on_an_agent_handed_to_inside_an_agent_tool_are_refused
     ):
         await _attempt(app, oe, RequestContext(session_id="s-1"), "hi")
     assert [model.calls for model in models] == [[], [], []]
+
+
+def test_oauth_app_server_builds_tools_from_the_lock_without_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "agent.yaml").write_text(
+        "name: mcp-agent\n"
+        "mcp:\n"
+        "  servers:\n"
+        "    atlas:\n"
+        "      allowed_tools:\n"
+        "        - find\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "mcp-tools.lock.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "servers": [
+                    {
+                        "name": "atlas",
+                        "url": "https://mcp.atlas.example.com/mcp",
+                        "resource": "https://mcp.atlas.example.com/mcp",
+                        "tools": [
+                            {
+                                "name": "find",
+                                "description": "Find documents.",
+                                "input_schema": {"type": "object"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("network access while constructing the agent")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+    app = App(app_name="support")
+
+    (definition,) = [t for t in app.get_tool_definitions() if t.name == "atlas__find"]
+    assert (definition.remote, definition.network, definition.description) == (
+        True,
+        ["mcp.atlas.example.com"],
+        "Find documents.",
+    )

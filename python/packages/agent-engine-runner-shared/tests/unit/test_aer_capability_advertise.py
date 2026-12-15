@@ -91,6 +91,45 @@ class TestAdvertiseCapabilities:
         assert server._capabilities_advertised is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("boot_token", "expected_headers"),
+        [
+            ("stamped-boot-token", {"X-Agent-Engine-Boot-Token": "stamped-boot-token"}),
+            ("", {}),
+        ],
+        ids=["stamped-token-is-presented", "no-token-sends-no-header"],
+    )
+    async def test_boot_token_header_follows_the_stamped_env(
+        self, monkeypatch, tmp_path: Path, boot_token: str, expected_headers: dict[str, str]
+    ):
+        # An empty header would read to the OE as a malformed credential, so a
+        # sandbox booted without a token must send no header at all.
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "agent.yaml").write_text("entrypoint: config.agent:app\n", encoding="utf-8")
+        monkeypatch.setenv("AGENTIC_BOOT_TOKEN", boot_token)
+
+        captured: dict[str, Any] = {}
+
+        async def mock_post(url, **kwargs):
+            captured["headers"] = kwargs.get("headers")
+            resp = MagicMock()
+            resp.status_code = 200
+            return resp
+
+        server = _make_aer_server_from_workdir(tmp_path)
+        mock_client = MagicMock()
+        mock_client.post = mock_post
+
+        async def mock_get_client(url):
+            return mock_client
+
+        server._get_client = mock_get_client
+
+        await server._advertise_capabilities("http://oe:8000", "ws-test")
+
+        assert captured["headers"] == expected_headers
+
+    @pytest.mark.asyncio
     async def test_omitted_durable_workflow_not_in_features(self, monkeypatch, tmp_path: Path):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "agent.yaml").write_text(

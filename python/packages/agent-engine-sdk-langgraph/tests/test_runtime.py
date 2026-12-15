@@ -1,5 +1,8 @@
+import json
+import socket
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -536,12 +539,10 @@ class TestApp:
             encoding="utf-8",
         )
 
-        with patch(
-            "agent_engine_sdk_langgraph.runtime.discover_mcp_tools"
-        ) as mock_discover:
+        with patch("agent_engine_sdk_langgraph.runtime.build_mcp_tools") as mock_build:
             app = App(app_name="MCP Tool Pod")
 
-        mock_discover.assert_not_called()
+        mock_build.assert_not_called()
         assert app._lc_tools == {}
         assert app._runtime._tools == {}
 
@@ -3523,3 +3524,53 @@ async def test_delegated_tool_api_error_reaches_the_model_and_unknown_outcomes_e
     [message] = result["messages"][1:]
     assert message.status == "error"
     assert "GitHub has no user alice" in message.content
+
+
+def test_oauth_app_server_builds_tools_from_the_lock_without_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "agent.yaml").write_text(
+        "name: mcp-agent\n"
+        "mcp:\n"
+        "  servers:\n"
+        "    atlas:\n"
+        "      allowed_tools:\n"
+        "        - find\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "mcp-tools.lock.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "servers": [
+                    {
+                        "name": "atlas",
+                        "url": "https://mcp.atlas.example.com/mcp",
+                        "resource": "https://mcp.atlas.example.com/mcp",
+                        "tools": [
+                            {
+                                "name": "find",
+                                "description": "Find documents.",
+                                "input_schema": {"type": "object"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("network access while constructing the agent")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+    app = App(app_name="Lock Agent")
+
+    metadata = app._runtime.get_tool_metadata("atlas__find")
+    assert metadata["mcp_server"] == "atlas"
+    assert metadata["network"] == ["mcp.atlas.example.com"]
+    assert app._lc_tools["atlas__find"].description == "Find documents."

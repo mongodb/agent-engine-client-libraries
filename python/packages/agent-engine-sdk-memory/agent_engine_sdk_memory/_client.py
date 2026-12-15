@@ -299,6 +299,7 @@ class MemoryClient:
         top_k: int = 50,
         max_tokens: int | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
         **kwargs: Any,
     ) -> ContextResponse:
         """Build formatted context from memories."""
@@ -318,6 +319,8 @@ class MemoryClient:
         }
         if metadata_filter:
             body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
 
@@ -454,10 +457,12 @@ class MemoryClient:
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
         **kwargs: Any,
     ) -> list[MemoryChunk]:
         """Search semantic memories."""
-        body = {
+        body: dict[str, Any] = {
             "query": query,
             "org_id": org_id,
             "project_id": project_id,
@@ -466,6 +471,10 @@ class MemoryClient:
             "top_k": top_k,
             "include_history": include_history,
         }
+        if metadata_filter:
+            body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
 
         resp = self._send(
             self._client.post,
@@ -759,10 +768,12 @@ class MemoryClient:
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
         **kwargs: Any,
     ) -> list[MemoryChunk]:
         """Search episodic memories."""
-        body = {
+        body: dict[str, Any] = {
             "query": query,
             "org_id": org_id,
             "project_id": project_id,
@@ -771,6 +782,10 @@ class MemoryClient:
             "session_id": session_id,
             "top_k": top_k,
         }
+        if metadata_filter:
+            body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
 
         resp = self._send(
             self._client.post,
@@ -1259,6 +1274,7 @@ class MemoryClient:
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """Discover procedures matching a query (lightweight results)."""
@@ -1274,6 +1290,8 @@ class MemoryClient:
         }
         if metadata_filter:
             body["metadata_filter"] = metadata_filter
+        if include_unset:
+            body["include_unset"] = True
         if include_history:
             body["include_history"] = True
 

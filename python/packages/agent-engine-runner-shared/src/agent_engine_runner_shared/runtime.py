@@ -448,6 +448,7 @@ class TenantRuntime:
         metadata_filter: Optional[Dict[str, Any]] = None,
         enabled_sources: Optional[set[str]] = None,
         max_tokens: Optional[int] = None,
+        include_unset: bool = False,
     ) -> str:
         """
         Build memory context for a query.
@@ -468,6 +469,8 @@ class TenantRuntime:
                 leave no budget for memories. Values above 500 can still yield
                 empty context when no chunk fits. Omit to use the server
                 default.
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
 
         Returns:
             Formatted context string, or empty string if memory is disabled
@@ -507,6 +510,8 @@ class TenantRuntime:
         )
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
+        if include_unset:
+            kwargs["include_unset"] = True
 
         def _read_memory() -> str:
             from agent_engine_runner_shared.memory import build_context, describe_memory_error
@@ -545,6 +550,10 @@ class TenantRuntime:
         )
         if max_tokens is not None:
             semantic_input["max_tokens"] = max_tokens
+        # Added only when set, so an execution recorded before this argument
+        # existed replays with the input it was recorded with.
+        if include_unset:
+            semantic_input["include_unset"] = True
 
         return run_serial_activity(
             client=wrapper.workflow,
@@ -832,6 +841,8 @@ class TenantRuntime:
         visibility: Optional[str] = None,
         top_k: int = 10,
         include_history: bool = False,
+        metadata_filter: Optional[Dict[str, Any]] = None,
+        include_unset: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Search semantic memories by query.
@@ -843,6 +854,9 @@ class TenantRuntime:
             top_k: Maximum number of results
             include_history: Defaults to False (returns current versions only).
                 When True, retained predecessor versions are also searched.
+            metadata_filter: Optional field-level filter on declared metadata keys
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
 
         Returns:
             List of matching memories with label, text, and metadata
@@ -858,6 +872,8 @@ class TenantRuntime:
             visibility=visibility,
             top_k=top_k,
             include_history=include_history,
+            metadata_filter=metadata_filter,
+            include_unset=include_unset,
         )
 
     def _require_memory_engine(self) -> Any:
@@ -1197,6 +1213,8 @@ class TenantRuntime:
         visibility: Optional[str] = None,
         session_id: Optional[str] = None,
         top_k: int = 10,
+        metadata_filter: Optional[Dict[str, Any]] = None,
+        include_unset: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Search episodic memories by query.
@@ -1206,6 +1224,9 @@ class TenantRuntime:
             user_id: Optional user ID filter
             session_id: Optional session ID filter
             top_k: Maximum number of results
+            metadata_filter: Optional field-level filter on declared metadata keys
+            include_unset: With ``metadata_filter``, also return memories that
+                store no value for a filtered field.
 
         Returns:
             List of matching episodes with title, content, summary
@@ -1221,6 +1242,8 @@ class TenantRuntime:
             visibility=visibility,
             session_id=session_id,
             top_k=top_k,
+            metadata_filter=metadata_filter,
+            include_unset=include_unset,
         )
 
     def list_episodes(
@@ -1268,6 +1291,7 @@ class TenantRuntime:
         similarity_threshold: float = 0.0,
         metadata_filter: Optional[Dict[str, Any]] = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> List[Dict[str, Any]]:
         """Discover procedures matching a query (lightweight results)."""
         if self._memory_engine is None or not self.org_id:
@@ -1287,6 +1311,8 @@ class TenantRuntime:
             kwargs["metadata_filter"] = metadata_filter
         if include_history:
             kwargs["include_history"] = True
+        if include_unset:
+            kwargs["include_unset"] = True
 
         return self._memory_engine.discover_procedures(**kwargs)
 

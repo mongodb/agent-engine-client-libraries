@@ -46,7 +46,7 @@ from typing import NoReturn
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from agent_engine_runner_shared.error_reporting import _redact_text
+from agent_engine_runner_shared.error_reporting import redact_text
 from agent_engine_runner_shared.mcp_oauth_secret import (
     materialize_mcp_oauth_secret_cache,
     mcp_oauth_secret_values,
@@ -94,7 +94,7 @@ def _startup_report_text(text: str) -> str:
     # leave the rest unmatchable by its exact value.
     for value in _startup_secrets:
         text = text.replace(value, "<redacted>")
-    text = _redact_text(text)
+    text = redact_text(text)
     text = _CONTROL_CHARS.sub(" ", text)
     return text.encode("utf-8")[:_STARTUP_REPORT_MAX_BYTES].decode("utf-8", errors="ignore")
 
@@ -215,7 +215,7 @@ def _write_termination_message(summary: str, exc: BaseException | None = None) -
     if exc is not None:
         tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         text = f"{summary}\n{tb}"
-    text = _redact_text(text)
+    text = redact_text(text)
     text = _bound_text(text)
     try:
         with open(_TERMINATION_LOG_PATH, "w", encoding="utf-8") as f:

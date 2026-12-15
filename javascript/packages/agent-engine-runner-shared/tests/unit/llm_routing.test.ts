@@ -37,6 +37,7 @@ import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import type { LLMStreamChunk } from "@mongodb-js/agent-engine-sdk";
 import { LLMTokenUsage } from "@mongodb-js/agent-engine-sdk";
 import {
+  LLMPodInvokeRequestSchema,
   ToolServer,
   getCurrentTraceId,
   resetHooks,
@@ -710,6 +711,31 @@ describe("caller-recorded conversation", () => {
 
     expect(markers).toEqual([expected]);
   });
+
+  test.each([false, true])(
+    "marks the model span of a masked call as masked, not caller-recorded, streaming=%s",
+    async (streaming) => {
+      const server = makeToolServer();
+      const { adapter, markers } = recordMarkers();
+      spyCreateLlmForPod(server, adapter);
+      const request = LLMPodInvokeRequestSchema.parse({
+        execution_id: "exec-1",
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "Hi" }],
+        pii_masked: true,
+      });
+
+      if (streaming) {
+        for await (const _ of server.handleInvokeLlmStream(request)) {
+          // Drain the stream.
+        }
+      } else {
+        await server.doHandleInvokeLlm(request);
+      }
+
+      expect(markers).toEqual([[["agent_engine.pii_masked", true]]]);
+    },
+  );
 
   test("leaves a direct tool LLM call unmarked", () => {
     // No platform route wrapped it: the tool pod is the only recorder, so it

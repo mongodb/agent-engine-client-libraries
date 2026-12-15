@@ -15,6 +15,10 @@ from typing import Any, Dict, Optional
 
 from agent_engine_sdk.interfaces import BaseExecutionCallback
 
+from agent_engine_runner_shared.execution_credential import (
+    ExecutionCredential,
+    bind_execution_credential,
+)
 from agent_engine_runner_shared.tls_client import get_shared_client
 from agent_engine_runner_shared.utils import NODE_EVENT_TIMEOUT_SECS
 
@@ -38,6 +42,7 @@ class NodeExecutionLogger(BaseExecutionCallback):
         user_id: Optional[str] = None,
         org_id: Optional[str] = None,
         project_id: Optional[str] = None,
+        credential: Optional[ExecutionCredential] = None,
     ):
         self._oe_url = oe_url
         self._execution_id = execution_id
@@ -45,6 +50,7 @@ class NodeExecutionLogger(BaseExecutionCallback):
         self._user_id = user_id
         self._org_id = org_id
         self._project_id = project_id
+        self._credential = credential
         self._node_start_times: Dict[str, datetime] = {}
 
     def on_node_start(
@@ -205,10 +211,15 @@ class NodeExecutionLogger(BaseExecutionCallback):
         if duration_ms is not None:
             payload["duration_ms"] = duration_ms
 
+        # Graph callbacks can fire on framework worker threads that do not
+        # carry the turn's context, and /node/execution is a verified route.
         try:
-            get_shared_client(self._oe_url).post(
-                f"{self._oe_url}/node/execution", json=payload, timeout=NODE_EVENT_TIMEOUT_SECS
-            )
+            with bind_execution_credential(self._credential):
+                get_shared_client(self._oe_url).post(
+                    f"{self._oe_url}/node/execution",
+                    json=payload,
+                    timeout=NODE_EVENT_TIMEOUT_SECS,
+                )
         except Exception as e:
             # Best-effort: swallow ALL errors including ValueError from missing TLS
             # certs (fail-closed policy). A missing cert must not abort node execution.

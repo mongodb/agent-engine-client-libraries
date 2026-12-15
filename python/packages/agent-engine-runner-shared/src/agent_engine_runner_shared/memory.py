@@ -26,7 +26,7 @@ from agent_engine_runner_shared.context import (
     get_current_execution_id,
     record_current_memory_metadata,
 )
-from agent_engine_runner_shared.error_reporting import _redact_text
+from agent_engine_runner_shared.error_reporting import redact_text
 from agent_engine_runner_shared.types import MemoryContextProtocol, MemoryEngineProtocol
 from agent_engine_runner_shared.utils import normalize_content
 
@@ -48,7 +48,7 @@ def describe_memory_error(exc: BaseException) -> str:
         if exc.code:
             parts.append(exc.code)
         return f"{type(exc).__name__} ({', '.join(parts)})"
-    return f"{type(exc).__name__}: {_redact_text(str(exc))}"
+    return f"{type(exc).__name__}: {redact_text(str(exc))}"
 
 
 # Starts every error code the memory server answers when it refuses a turn
@@ -326,6 +326,22 @@ def build_memory_turns(
             )
 
 
+def _metadata_filter_kwargs(
+    metadata_filter: Optional[Dict[str, Any]], include_unset: bool
+) -> Dict[str, Any]:
+    """Filter arguments for an engine read, left out when unset.
+
+    An engine written before these arguments existed must keep receiving the
+    call it receives today.
+    """
+    kwargs: Dict[str, Any] = {}
+    if metadata_filter is not None:
+        kwargs["metadata_filter"] = metadata_filter
+    if include_unset:
+        kwargs["include_unset"] = True
+    return kwargs
+
+
 def build_context(
     memory_engine: Optional[MemoryEngineProtocol],
     query: str,
@@ -338,6 +354,7 @@ def build_context(
     metadata_filter: Optional[Dict[str, Any]] = None,
     enabled_sources: Optional[set[str]] = None,
     max_tokens: Optional[int] = None,
+    include_unset: bool = False,
 ) -> str:
     """
     Build memory context for a query using the MemoryEngine.
@@ -362,6 +379,8 @@ def build_context(
             remainder. Positive values at or below 500 leave no budget for
             memories. Values above 500 can still yield empty context when no
             chunk fits. Omit to use the server default.
+        include_unset: With ``metadata_filter``, also return memories that
+            store no value for a filtered field.
 
     Returns:
         Formatted context string, or empty string
@@ -383,9 +402,8 @@ def build_context(
             visibility=visibility,
             enabled_sources=enabled_sources,
             format_style="jinja2",
+            **_metadata_filter_kwargs(metadata_filter, include_unset),
         )
-        if metadata_filter is not None:
-            kwargs["metadata_filter"] = metadata_filter
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
 
@@ -958,6 +976,8 @@ def search_semantic_memory(
     visibility: Optional[str] = None,
     top_k: int = 10,
     include_history: bool = False,
+    metadata_filter: Optional[Dict[str, Any]] = None,
+    include_unset: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Search semantic memories by query.
@@ -972,6 +992,9 @@ def search_semantic_memory(
         top_k: Maximum number of results
         include_history: Defaults to False (returns current versions only).
             When True, retained predecessor versions are also searched.
+        metadata_filter: Optional field-level filter on declared metadata keys
+        include_unset: With ``metadata_filter``, also return memories that
+            store no value for a filtered field.
 
     Returns:
         List of matching semantic entries with label, text, and metadata
@@ -987,6 +1010,7 @@ def search_semantic_memory(
         visibility=visibility,
         top_k=top_k,
         include_history=include_history,
+        **_metadata_filter_kwargs(metadata_filter, include_unset),
     )
 
     results = []
@@ -1391,6 +1415,8 @@ def search_episodic_memory(
     visibility: Optional[str] = None,
     session_id: Optional[str] = None,
     top_k: int = 10,
+    metadata_filter: Optional[Dict[str, Any]] = None,
+    include_unset: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Search episodic memories by query.
@@ -1402,6 +1428,9 @@ def search_episodic_memory(
         user_id: Optional user ID filter
         session_id: Optional session ID filter
         top_k: Maximum number of results
+        metadata_filter: Optional field-level filter on declared metadata keys
+        include_unset: With ``metadata_filter``, also return memories that
+            store no value for a filtered field.
 
     Returns:
         List of matching episodic entries with title, content, and summary
@@ -1417,6 +1446,7 @@ def search_episodic_memory(
         visibility=visibility,
         session_id=session_id,
         top_k=top_k,
+        **_metadata_filter_kwargs(metadata_filter, include_unset),
     )
 
     results = []

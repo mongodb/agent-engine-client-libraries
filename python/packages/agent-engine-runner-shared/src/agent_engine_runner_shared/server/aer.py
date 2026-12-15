@@ -46,7 +46,9 @@ from agent_engine_sdk.models import (
 )
 from agent_engine_sdk_memory.validation import normalize_run_metadata
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import JsonValue, ValidationError
 
 from agent_engine_runner_shared import tls_client
@@ -64,6 +66,11 @@ from agent_engine_runner_shared.context import (
     is_session_finish_requested,
     report_oe_owner_url_failure,
     set_execution_context,
+)
+from agent_engine_runner_shared.execution_credential import (
+    ExecutionCredential,
+    bind_execution_credential,
+    strip_reserved_custom_headers,
 )
 from agent_engine_runner_shared.generated.workflow.v1.common_pb2 import (
     WORKFLOW_ERROR_CODE_STALE_FENCE,
@@ -118,6 +125,9 @@ from agent_engine_runner_shared.server.graph_warm import GraphWarmer
 from agent_engine_runner_shared.server.http_retry import post_json_with_retries
 from agent_engine_runner_shared.server.oe_url import resolve_oe_url
 from agent_engine_runner_shared.server.owner_url import resolve_owner_url
+from agent_engine_runner_shared.server.request_validation import (
+    validation_errors_without_input,
+)
 from agent_engine_runner_shared.server.stream_journal import (
     REASON_ABORTED,
     REASON_COMPLETED,
@@ -195,6 +205,8 @@ SESSION_FINISH_MEMORY_DRAIN_TIMEOUT_S = 10.0
 # stalled exporter cannot hold the /finish POST open.
 SESSION_FINISH_TRACE_FLUSH_TIMEOUT_MS = 5000
 CAPABILITY_ADVERTISE_TIMEOUT_S = 10.0
+# Must match the header the Orchestration Engine reads on /agent/capabilities.
+BOOT_TOKEN_HEADER = "X-Agent-Engine-Boot-Token"
 
 
 async def _aclose_stream_iter(stream_iter: Any, execution_id: str) -> None:
@@ -595,8 +607,10 @@ class AERServer(BaseServer):
         self._durability_owner_id = new_durability_owner_id()
         # Execution ids whose SDK run called request_session_finish() and
         # completed normally; drained by the /execute route after the response
-        # is sent.
-        self._pending_session_finish: dict[str, dict[str, Any]] = {}
+        # is sent, with the turn's credential for the /finish POST.
+        self._pending_session_finish: dict[
+            str, tuple[dict[str, Any], Optional[ExecutionCredential]]
+        ] = {}
         self._callback_delivery = CallbackDelivery(lambda url: self._get_client(url))
         self._graph_warmer = GraphWarmer(self.runtime.warm_up_agent)
 
@@ -758,11 +772,21 @@ class AERServer(BaseServer):
             "features": features,
         }
 
+        # The boot token proves to the OE which workspace this sandbox was
+        # booted for. It is sent only when the platform stamped one: an OE
+        # that does not check it ignores the header, and an older sandbox
+        # without one keeps advertising as before.
+        headers: dict[str, str] = {}
+        boot_token = os.environ.get("AGENTIC_BOOT_TOKEN", "")
+        if boot_token:
+            headers[BOOT_TOKEN_HEADER] = boot_token
+
         client = await self._get_client(oe_url)
         async with asyncio.timeout(CAPABILITY_ADVERTISE_TIMEOUT_S):
             resp = await client.post(
                 f"{oe_url}/agent/capabilities",
                 json=payload,
+                headers=headers,
                 timeout=CAPABILITY_ADVERTISE_TIMEOUT_S,
             )
         if resp.status_code != 200:
@@ -901,6 +925,23 @@ class AERServer(BaseServer):
         """Register AER-specific routes."""
         server = self
 
+        # FastAPI's default 422 echoes the offending input, which for a missing
+        # /execute field is the whole body — including the per-turn credential
+        # — back to the engine that may log it. Same shape as the Tool Pod's.
+        # Only /execute carries the credential, so every other route keeps
+        # FastAPI's default body for callers that parse it.
+        @app.exception_handler(RequestValidationError)
+        async def request_validation_error(
+            request: Request, exc: RequestValidationError
+        ) -> JSONResponse:
+            """Return useful validation details without reflecting request values."""
+            if request.url.path != "/execute":
+                return await request_validation_exception_handler(request, exc)
+            return JSONResponse(
+                status_code=422,
+                content={"detail": validation_errors_without_input(exc.errors())},
+            )
+
         @app.post("/warm-up", status_code=204)
         async def warm_up() -> Response:
             """Run the optional bounded graph warm-up sequence."""
@@ -936,10 +977,14 @@ class AERServer(BaseServer):
             # Release the session's compute only as a background task, i.e.
             # after this response is sent: the OE may kill this pod with zero
             # grace once it honours the finish request.
-            finish_callback = server._pending_session_finish.pop(request.execution_id, None)
-            if finish_callback is not None:
+            pending_finish = server._pending_session_finish.pop(request.execution_id, None)
+            if pending_finish is not None:
+                finish_callback, finish_credential = pending_finish
                 background_tasks.add_task(
-                    server._release_finished_session, request, finish_callback
+                    server._release_finished_session,
+                    request,
+                    finish_callback,
+                    finish_credential,
                 )
             return response
 
@@ -1126,6 +1171,26 @@ class AERServer(BaseServer):
         # service URL above; otherwise None and every callback uses the service
         # URL. Resolved once here so every callback site inherits it.
         owner_url = resolve_owner_url(request.platform_api_owner_url, request.platform_api_url)
+        # Read the per-turn credential once and drop it from the request, which
+        # is copied into logs, the attempt request, and callbacks. It is bound
+        # for the whole handler, not just the execution context: setup calls
+        # (registrations, attempt start) run before that context is set and
+        # the terminal callback runs after it is cleared, and both are
+        # verified OE routes.
+        credential = ExecutionCredential.for_oe(
+            request.execution_token, request.platform_api_url, owner_url
+        )
+        request.execution_token = None
+        request.custom_headers = strip_reserved_custom_headers(request.custom_headers)
+        with bind_execution_credential(credential):
+            return await self._handle_execute_bound(request, owner_url, credential)
+
+    async def _handle_execute_bound(
+        self,
+        request: ExecuteRequest,
+        owner_url: Optional[str],
+        credential: Optional[ExecutionCredential],
+    ) -> AERExecuteResponse:
         owner_url_failure = OwnerUrlFailureState()
         resume_state, carried_run_metadata = _split_run_metadata(request.metadata)
         run_metadata = RunMetadataState()
@@ -1156,6 +1221,7 @@ class AERServer(BaseServer):
             user_id=request.user_id,
             org_id=request.org_id,
             project_id=request.project_id,
+            credential=credential,
         )
         logger.debug("Created NodeExecutionLogger for session %s", session_id[:8])
 
@@ -1377,6 +1443,7 @@ class AERServer(BaseServer):
                         durable_attempt.heartbeat_interval_ms
                     ),
                     oe_url=request.platform_api_url,
+                    credential=credential,
                 )
                 # Activate the lease before tenant code can perform replayable
                 # work; start() is fail-closed and blocks, so keep it off the
@@ -1528,7 +1595,10 @@ class AERServer(BaseServer):
                 # this /execute call and turns a transport error into a 502
                 # that overwrites the finished run's result, so the session's
                 # pods must not be killed before the response is delivered.
-                self._pending_session_finish[request.execution_id] = completed_callback
+                self._pending_session_finish[request.execution_id] = (
+                    completed_callback,
+                    credential,
+                )
             journal_close_reason = REASON_COMPLETED
             execution_succeeded = True
             return AERExecuteResponse(status="completed", result=execution_outcome.content)
@@ -2783,7 +2853,10 @@ class AERServer(BaseServer):
         )
 
     async def _release_finished_session(
-        self, request: ExecuteRequest, callback_body: Optional[dict[str, Any]] = None
+        self,
+        request: ExecuteRequest,
+        callback_body: Optional[dict[str, Any]] = None,
+        credential: Optional[ExecutionCredential] = None,
     ) -> None:
         """Ask the OE to free this session's compute now that the turn is over.
 
@@ -2793,8 +2866,10 @@ class AERServer(BaseServer):
         reason: either would otherwise die with the pod. Best-effort throughout
         - a failure just leaves the pods to the idle sweep.
         """
-        # Runs after the /execute route's log binding has reset.
-        with bind_log_execution_id(request.execution_id):
+        # Runs after the /execute route's log and credential bindings have
+        # reset; /finish is a verified OE route, so the turn's credential is
+        # re-bound from the value captured when the finish was latched.
+        with bind_log_execution_id(request.execution_id), bind_execution_credential(credential):
             origin = callback_body or {}
             if not await self._callback_delivery.wait_for_terminal(
                 request.execution_id,

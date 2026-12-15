@@ -77,6 +77,7 @@ class MemoryRuntime(Protocol):
         max_tokens: int | None = None,
         format_style: FormatStyle | str | None = None,
         include_memories: bool = False,
+        include_unset: bool = False,
     ) -> ContextResponse: ...
 
     def build_context_from_sources(
@@ -102,6 +103,8 @@ class MemoryRuntime(Protocol):
         visibility: str | None = None,
         top_k: int = 50,
         include_history: bool = False,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]: ...
 
     def search_episodes(
@@ -112,6 +115,8 @@ class MemoryRuntime(Protocol):
         visibility: str | None = None,
         session_id: str | None = None,
         top_k: int = 50,
+        metadata_filter: dict[str, Any] | None = None,
+        include_unset: bool = False,
     ) -> list[MemoryChunk]: ...
 
     def search_taxonomic(
@@ -135,6 +140,7 @@ class MemoryRuntime(Protocol):
         similarity_threshold: float = 0.0,
         metadata_filter: dict[str, Any] | None = None,
         include_history: bool = False,
+        include_unset: bool = False,
     ) -> list[dict[str, Any]]: ...
 
 

@@ -35,6 +35,7 @@ import {
   clearWorkflowAdapter,
   createSecureToolFunction,
   discoverMcpTools,
+  loadMcpLock,
   getCurrentWrapper,
   getEnvBool,
   getEnvFloat,
@@ -47,6 +48,7 @@ import {
   resolveStoreDbName,
   makeMcpToolCallable,
   mcpServerNetworkHosts,
+  reconcileMcpTools,
   type MCPToolBinding,
   normalizeOptionalStr,
   registerInstrumentor,
@@ -505,10 +507,18 @@ export class App extends BaseApp {
    * `_register_mcp_tools_from_config`.
    */
   private async registerMcpTools(): Promise<void> {
-    const mcpConfig = this.runtime.getAgentConfig().mcp;
+    // Tool Pods resolve MCP calls from agent.yaml at dispatch time; a
+    // pre-registered lock-bound callable would bypass the OAuth-app rejection.
+    if (this.runtime.mode !== RuntimeMode.AER) return;
+    const agentConfig = this.runtime.getAgentConfig();
+    const mcpConfig = agentConfig.mcp;
     if (Object.keys(mcpConfig.servers).length === 0) return;
 
-    const bindings: MCPToolBinding[] = await discoverMcpTools(mcpConfig);
+    const bindings: MCPToolBinding[] = await reconcileMcpTools(
+      mcpConfig,
+      loadMcpLock(agentConfig.path),
+      discoverMcpTools,
+    );
     for (const binding of bindings) {
       const callable = makeMcpToolCallable(binding);
       const description = binding.description.trim();

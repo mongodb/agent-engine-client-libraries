@@ -323,6 +323,13 @@ class SourceSpec(BaseModel):
             "sources ignore this setting."
         ),
     )
+    include_unset: bool | None = Field(
+        default=None,
+        description=(
+            "With metadata_filter, also return memories that store no value for "
+            "a filtered field."
+        ),
+    )
 
     model_config = {
         "use_enum_values": True,

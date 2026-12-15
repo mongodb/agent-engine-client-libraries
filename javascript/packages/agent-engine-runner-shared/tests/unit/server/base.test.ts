@@ -4,6 +4,9 @@ import type { FastifyInstance } from "fastify";
 import { RuntimeAgentConfig } from "../../../src/agent_config.js";
 import { onStartupComplete } from "../../../src/startup_state.js";
 import { BaseServer, type ITenantRuntime } from "../../../src/server/base.js";
+import { mountServingMaterial } from "../serving_tls_fixture.js";
+
+mountServingMaterial();
 
 class TestServer extends BaseServer {
   get modeName(): string {

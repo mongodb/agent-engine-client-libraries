@@ -197,6 +197,67 @@ def test_search_still_raises_auth_errors_from_one_source():
         Memory(runtime=rt).search("q", sources=["semantic", "taxonomic"])
 
 
+class _FilterRecordingRuntime:
+    """Records the filter arguments each search leg received."""
+
+    def __init__(self) -> None:
+        self.filters: dict[str, tuple[Any, bool]] = {}
+
+    def search_semantic(
+        self, *, metadata_filter=None, include_unset=False, **_: Any
+    ) -> list[MemoryChunk]:
+        self.filters["semantic"] = (metadata_filter, include_unset)
+        return []
+
+    def search_episodes(
+        self, *, metadata_filter=None, include_unset=False, **_: Any
+    ) -> list[MemoryChunk]:
+        self.filters["episodic"] = (metadata_filter, include_unset)
+        return []
+
+    def search_taxonomic(self, **_: Any) -> list[MemoryChunk]:
+        self.filters["taxonomic"] = (None, False)
+        return []
+
+    def discover_procedures(
+        self, *, metadata_filter=None, include_unset=False, **_: Any
+    ) -> list[dict[str, Any]]:
+        self.filters["procedural"] = (metadata_filter, include_unset)
+        return []
+
+
+@pytest.mark.parametrize("include_unset", [False, True])
+def test_search_applies_metadata_filter_to_every_grouped_source(include_unset):
+    rt = _FilterRecordingRuntime()
+    product = {"metadata.product": "apple"}
+
+    Memory(runtime=rt).search(
+        "q",
+        sources=["semantic", "episodic", "procedural"],
+        metadata_filter=product,
+        include_unset=include_unset,
+    )
+
+    assert rt.filters == {
+        "semantic": (product, include_unset),
+        "episodic": (product, include_unset),
+        "procedural": (product, include_unset),
+    }
+
+
+def test_search_refuses_metadata_filter_with_taxonomic_before_any_request():
+    rt = _FilterRecordingRuntime()
+
+    with pytest.raises(ValueError, match="taxonomic"):
+        Memory(runtime=rt).search(
+            "q",
+            sources=["semantic", "taxonomic"],
+            metadata_filter={"metadata.product": "apple"},
+        )
+
+    assert rt.filters == {}
+
+
 def test_custom_runtime_without_include_history_parameter_still_works():
     rt = _FakeRuntime(
         semantic=[_chunk(MemorySource.SEMANTIC, 0.5, id_="s1")],

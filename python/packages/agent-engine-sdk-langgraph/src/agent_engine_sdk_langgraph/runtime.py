@@ -40,10 +40,10 @@ from agent_engine_runner_shared import (
 from agent_engine_runner_shared.context import get_current_wrapper
 from agent_engine_runner_shared.deprecations import warn_trace_options_removed
 from agent_engine_runner_shared.generated.workflow.v1.common_pb2 import OperationPath
+from agent_engine_runner_shared.mcp_lock import build_mcp_tools
 from agent_engine_runner_shared.mcp_tools import (
     MCPConfigError,
     MCPToolBinding,
-    discover_mcp_tools,
     make_mcp_tool_pod_callable,
     make_sync_mcp_tool_callable,
     mcp_server_network_hosts,
@@ -887,11 +887,7 @@ class App(BaseApp):
     # =========================================================================
 
     def _register_mcp_tools_from_config(self) -> None:
-        mcp_config = self.agent_config.mcp
-        if not mcp_config.servers:
-            return
-
-        for binding in discover_mcp_tools(mcp_config):
+        for binding in build_mcp_tools(self.agent_config):
             self._register_mcp_tool(binding)
 
     def _register_mcp_tool(self, binding: MCPToolBinding) -> None:

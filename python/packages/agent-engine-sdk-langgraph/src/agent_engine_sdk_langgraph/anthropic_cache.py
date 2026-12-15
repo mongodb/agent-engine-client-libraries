@@ -24,6 +24,7 @@ request, and out of reach of agent input.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -43,15 +44,18 @@ _NON_CACHEABLE_BLOCK_TYPES = frozenset(
 def matches(llm: Any) -> bool:
     """True when the client speaks the Anthropic wire format.
 
-    ``langchain_anthropic`` is optional: a tool pod only has it when the agent
-    registered an Anthropic client, and every other provider must keep its own
-    request shape untouched.
+    Looks up ``langchain_anthropic`` in ``sys.modules`` instead of importing
+    it: a ``ChatAnthropic`` instance cannot exist unless its module is already
+    loaded, whereas importing the optional package on demand pulls in the full
+    Anthropic SDK on the first call of every non-Anthropic tool pod.
     """
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError:
+    langchain_anthropic = sys.modules.get("langchain_anthropic")
+    if langchain_anthropic is None:
         return False
-    return isinstance(unwrap_chat_model(llm), ChatAnthropic)
+    chat_anthropic = getattr(langchain_anthropic, "ChatAnthropic", None)
+    return isinstance(chat_anthropic, type) and isinstance(
+        unwrap_chat_model(llm), chat_anthropic
+    )
 
 
 def prepare(

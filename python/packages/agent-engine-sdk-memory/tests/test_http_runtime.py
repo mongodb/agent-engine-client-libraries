@@ -511,6 +511,80 @@ def test_search_episodes_sends_session_id():
     assert body["session_id"] == "s1"
 
 
+def _filtered_read_handler(recorder: _Recorder):
+    def handler(request: httpx.Request) -> httpx.Response:
+        recorder.requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "memories": [],
+                "formatted_context": "c",
+                "metadata": {"token_count": 0, "memory_counts": {}, "timing": {}},
+            },
+        )
+
+    return handler
+
+
+_FILTERED_READS = {
+    "semantic": lambda rt, **kw: rt.search_semantic(query="q", user_id="u1", **kw),
+    "episodic": lambda rt, **kw: rt.search_episodes(query="q", user_id="u1", **kw),
+    "procedural": lambda rt, **kw: rt.discover_procedures(
+        query="q", user_id="u1", **kw
+    ),
+    "context": lambda rt, **kw: rt.build_context(query="q", user_id="u1", **kw),
+}
+
+
+@pytest.mark.parametrize("read", _FILTERED_READS.values(), ids=_FILTERED_READS.keys())
+@pytest.mark.parametrize(
+    "runtime_factory", [_gateway_runtime, _oe_runtime], ids=["gateway", "oe"]
+)
+def test_read_sends_metadata_filter_and_include_unset(runtime_factory, read):
+    rec = _Recorder()
+    rt = runtime_factory(_filtered_read_handler(rec))
+
+    read(rt, metadata_filter={"metadata.product": "apple"}, include_unset=True)
+
+    body = json.loads(rec.requests[-1].content)
+    assert body["metadata_filter"] == {"metadata.product": "apple"}
+    assert body["include_unset"] is True
+
+
+@pytest.mark.parametrize("read", _FILTERED_READS.values(), ids=_FILTERED_READS.keys())
+def test_read_without_filter_sends_no_filter_keys(read):
+    rec = _Recorder()
+    rt = _gateway_runtime(_filtered_read_handler(rec))
+
+    read(rt)
+
+    body = json.loads(rec.requests[-1].content)
+    assert "metadata_filter" not in body
+    assert "include_unset" not in body
+
+
+def test_build_context_from_sources_sends_include_unset_only_on_the_spec_that_set_it():
+    rec = _Recorder()
+    rt = _gateway_runtime(_filtered_read_handler(rec))
+
+    rt.build_context_from_sources(
+        query="q",
+        user_id="u1",
+        sources=[
+            SourceSpec(
+                source="semantic",
+                metadata_filter={"metadata.product": "apple"},
+                include_unset=True,
+            ),
+            SourceSpec(source="episodic"),
+        ],
+    )
+
+    semantic, episodic = json.loads(rec.requests[-1].content)["sources"]
+    assert semantic["include_unset"] is True
+    assert "include_unset" not in episodic
+
+
 def test_discover_procedures_reshapes():
     rec = _Recorder()
     rt = _gateway_runtime(_memories_response(rec))

@@ -287,6 +287,13 @@ export const ExecuteRequestSchema = z.object({
    * journaling even when `stream_journal_enabled` is set.
    */
   stream_generation: z.number().int().nonnegative().default(0),
+  /**
+   * Per-turn Orchestration Engine credential. The runner presents it on its
+   * callbacks to that engine and nowhere else. Absent from an engine that
+   * mints none. The AER deletes it from the parsed request as soon as it has
+   * read it, because the request is copied into logs and onward calls.
+   */
+  execution_token: z.string().nullish(),
 });
 export type ExecuteRequest = z.infer<typeof ExecuteRequestSchema>;
 
@@ -517,6 +524,10 @@ export const ToolAuthorizationSchema = z.object({
   token: z.string(),
   /** Token expiry as Unix seconds. */
   expires_at: z.number().int().nullish(),
+  /** Resource the delegated token is bound to. */
+  resource: z.string().nullish(),
+  /** Broker generation of the delegated token. */
+  generation: z.number().int().nullish(),
 });
 export type ToolAuthorization = z.infer<typeof ToolAuthorizationSchema>;
 
@@ -567,6 +578,15 @@ export const ToolPodExecuteRequestSchema = z.object({
 });
 export type ToolPodExecuteRequest = z.infer<typeof ToolPodExecuteRequestSchema>;
 
+/** Report that the delegated credential, not the tool, caused the failure. */
+export const ToolPodAuthOutcomeSchema = z.object({
+  /** Credential failure kind. */
+  kind: z.enum(["needs_scope", "token_rejected"]),
+  /** Scopes the credential needs, for needs_scope. */
+  scopes: z.array(z.string()).nullish(),
+});
+export type ToolPodAuthOutcome = z.infer<typeof ToolPodAuthOutcomeSchema>;
+
 /** Response from Tool Pod execution. */
 export const ToolPodExecuteResponseSchema = z.object({
   /** Execution status: success, error. */
@@ -589,6 +609,8 @@ export const ToolPodExecuteResponseSchema = z.object({
   oob_suspend_supported: z.boolean().optional(),
   /** Structured external API failure classification. */
   tool_api_error: ToolAPIErrorSchema.nullish(),
+  /** Set on a status error response when the delegated credential caused it. */
+  auth_outcome: ToolPodAuthOutcomeSchema.nullish(),
 });
 export type ToolPodExecuteResponse = z.infer<
   typeof ToolPodExecuteResponseSchema
@@ -883,7 +905,13 @@ export const LLMPodInvokeRequestSchema = z.preprocess(
     if ("arguments" in obj || !("execution_id" in obj)) return value;
     // Routing metadata stays top-level rather than being folded into the
     // legacy flat payload's LLM arguments.
-    const { execution_id, platform_trace_id, step_number, ...args } = obj;
+    const {
+      execution_id,
+      platform_trace_id,
+      step_number,
+      pii_masked,
+      ...args
+    } = obj;
     const out: Record<string, unknown> = {
       execution_id,
       platform_trace_id,
@@ -891,6 +919,9 @@ export const LLMPodInvokeRequestSchema = z.preprocess(
     };
     if (step_number !== undefined && step_number !== null) {
       out["step_number"] = step_number;
+    }
+    if (pii_masked !== undefined && pii_masked !== null) {
+      out["pii_masked"] = pii_masked;
     }
     return out;
   },
@@ -906,6 +937,8 @@ export const LLMPodInvokeRequestSchema = z.preprocess(
      * for backward compatibility with older OE dispatchers.
      */
     step_number: z.number().int().nonnegative().optional(),
+    /** The OE masked PII in the arguments, so the span records the prompt it sends. */
+    pii_masked: z.boolean().optional(),
   }),
 );
 export type LLMPodInvokeRequest = z.infer<typeof LLMPodInvokeRequestSchema>;
