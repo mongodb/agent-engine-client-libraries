@@ -52,7 +52,7 @@ class LLMRegistrationDriftError(RuntimeError)
 
 A per-execution build registered a different LLM id set.
 
-Distinct from an ordinary build failure so the Tool Pod can tell a registry
+Distinct from an ordinary build failure so the tool sandbox can tell a registry
 that has drifted from one that merely failed to build: a drifted registry is
 not a usable partial discovery. The marker attribute lets runner-shared
 recognise it without importing this SDK, which it is not allowed to do.
@@ -206,14 +206,14 @@ def tool(is_local: bool = True,
 Register a tool function.
 
 Creates a LangChain tool and registers the raw function on the runtime
-for Tool Pod execution.
+for tool sandbox execution.
 
 **Arguments**:
 
-- `is_local` - If True, runs in AER; if False, runs in Tool Pod (default: True)
+- `is_local` - If True, runs in the agent sandbox; if False, runs in the tool sandbox (default: True)
 - `provider` - Credential provider key for delegated auth (e.g. "github")
 - `scopes` - OAuth scopes requested for delegated auth
-- `network` - Allowed network hosts (for tool pod)
+- `network` - Allowed network hosts (for tool sandbox)
 - `timeout` - Execution timeout in seconds
 - `redact_fields` - Fields to redact in logs
 - `response_format` - LangChain tool response format. ``"content"`` (default)
@@ -263,7 +263,7 @@ its own request-scoped I/O (sync or async) before returning the graph.
 depends on the invocation context:
 
 
-The Tool Pod discovers an agent's registered ids by building the graph
+The tool sandbox discovers an agent's registered ids by building the graph
 with no invocation context, so a builder that needs context cannot be
 built there. It keeps whatever was registered before such a build
 failed, which is why registering first and reading context afterwards
@@ -271,7 +271,7 @@ is the shape that works. Reading context is fine; reading it before the
 registrations is what breaks discovery.
 
 The registered set must also be the same on every invocation, because
-the Tool Pod resolves a model by ``llm_id`` against a registry built
+the tool sandbox resolves a model by ``llm_id`` against a registry built
 once per pod. Vary which id the graph *binds* per caller; do not vary
 which ids are *registered*. A per-execution build that registers a
 different set fails at the build, rather than mid-execution when the
@@ -465,7 +465,7 @@ def warm_up() -> bool
 
 Build and cache the graph ahead of the first ``/execute`` call.
 
-Never raises: a failure returns ``False`` so the AER records the
+Never raises: a failure returns ``False`` so the agent sandbox records the
 one-shot optimization as incomplete, while the existing lazy build
 remains the fallback for the first real ``get_agent()`` call.
 
@@ -489,7 +489,7 @@ then wraps it in a LangGraphBaseAgent adapter.
 **Arguments**:
 
 - `callbacks` - Optional list of BaseExecutionCallback instances
-  for observability (e.g., NodeExecutionLogger from the AER).
+  for observability (e.g., NodeExecutionLogger from the agent sandbox).
   Wrapped in LangGraphCallbackAdapter before passing to the graph.
 - `graph` - A graph already built by ``build_graph`` for this
   invocation (a per-execution agent). ``None`` (the default, and
@@ -563,7 +563,7 @@ error as registering the same named id twice.
 
 **Returns**:
 
-  ``SecureWrappedLLM`` in AER mode; the raw *llm* in TOOL mode.
+  ``SecureWrappedLLM`` in agent sandbox mode; the raw *llm* in tool sandbox mode.
 
 
 **Raises**:
@@ -599,7 +599,7 @@ Wraps ``create_agent_engine_deep_agent()`` with:
 
 The returned ``CompiledStateGraph`` should be used inside an
 ``@app.entrypoint`` function. ``app.get_agent()`` will then wrap it
-in ``LangGraphBaseAgent`` for AER compatibility.
+in ``LangGraphBaseAgent`` for agent sandbox compatibility.
 
 **Arguments**:
 
@@ -707,7 +707,7 @@ override, no project scoping). Otherwise the existing
 
 **Returns**:
 
-  PlatformCheckpointer in AER mode when a URI is configured or durable
+  PlatformCheckpointer in agent sandbox mode when a URI is configured or durable
   workflow is enabled; None otherwise.
 
 <a id="agent_engine_sdk_langgraph.runtime.App.close"></a>
@@ -732,7 +732,7 @@ def get_tools() -> list[Any]
 
 Get wrapped tools for ToolNode.
 
-In AER mode, returns tools wrapped with SecureToolWrapper that route
+In agent sandbox mode, returns tools wrapped with SecureToolWrapper that route
 all executions through OE for logging and policy enforcement.
 In other modes, returns the original LangChain tools.
 
@@ -781,11 +781,11 @@ Mark this session finished so the platform frees its compute now.
 
 Call it when the agent is done with the session. The current turn keeps
 running and returns its result normally; once it completes, the platform
-cancels any live sub-agent runs and releases the session's AER and tool
-pods instead of holding them until the idle timeout expires.
+cancels any live sub-agent runs and releases the session's agent and tool
+sandboxes instead of holding them until the idle timeout expires.
 
 Safe to call more than once: the first call returns REQUESTED, later
-ones ALREADY_REQUESTED. Outside an agent run (local scripts, tool pods)
+ones ALREADY_REQUESTED. Outside an agent run (local scripts, tool sandboxes)
 there is no session to finish and the call returns UNAVAILABLE without
 raising. Calling it after the turn has already ended - e.g. from
 background work scheduled during the turn but that runs after it -
@@ -849,8 +849,8 @@ def a2a_tools() -> list[Any]
 
 Get LangChain tools for A2A agent discovery and invocation.
 
-Returns StructuredTool instances that execute in the AER process
-(not via the tool pod) because A2A requires the execution context's
+Returns StructuredTool instances that execute in the agent sandbox process
+(not via the tool sandbox) because A2A requires the execution context's
 OE URL and A2A JWT.
 
 Bind them to the LLM and pass to ToolNode alongside any @app.tool
@@ -912,7 +912,7 @@ class LangGraphBaseAgent(BaseAgent)
 LangGraph adapter implementing the BaseAgent protocol.
 
 Wraps a LangGraph CompiledGraph and provides the framework-neutral
-invoke/stream interface that the AER expects.
+invoke/stream interface that the agent sandbox expects.
 
 This adapter handles:
 - Converting AgentInput to LangGraph state format (with HumanMessage)

@@ -91,7 +91,7 @@ function withEntrypointStore<T>(fn: () => T): T {
  *
  * **Framework-internal — user agent code must never call this.** Users only
  * declare an entrypoint (`app.entrypoint(fn)`); the framework SDK wraps its
- * own evaluation of that function (during AER graph construction and
+ * own evaluation of that function (during agent sandbox graph construction and
  * during Tool preparation, retried after failure) in this helper so
  * that `registerLlm()` can reject `app.llm()` calls made outside the
  * entrypoint. Tests that call `app.llm()`/`registerLlm()` directly (bypassing
@@ -159,7 +159,7 @@ export function getInstrumentor(): Instrumentor | null {
 /**
  * Register the framework adapter's `AERQueryPlugin`.
  *
- * Mirrors Python's `TenantRuntime.register_query_plugin`. The AER's
+ * Mirrors Python's `TenantRuntime.register_query_plugin`. The agent sandbox's
  * `/query/sessions` routes return 501 until a plugin is registered.
  */
 export function registerQueryPlugin(plugin: AERQueryPlugin): void {

@@ -238,7 +238,7 @@ export class SecureLLMProxy {
   readonly modelName: string;
   readonly llmId: string;
   readonly boundTools: unknown[] | null;
-  // Forwarded to the tool pod's bind_tools call so a forced tool choice
+  // Forwarded to the tool sandbox's bind_tools call so a forced tool choice
   // (e.g. withStructuredOutput) survives the OE round-trip.
   readonly boundToolChoice: unknown;
   /** Prefer the wrapper's allocator so tool + LLM share one sequence. */

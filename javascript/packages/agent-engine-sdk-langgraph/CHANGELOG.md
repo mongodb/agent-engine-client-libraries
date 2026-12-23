@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Re-export `inAgentSandbox()` from `@mongodb-js/agent-engine-runner-shared`, so
+  an LLM builder can tell the agent sandbox from the tool sandbox.
+
+### Fixed
+- The session messages endpoint returns the full history of deep agent sessions. It
+  previously returned an empty list for agents that store `messages` as a delta channel.
+
 ### Changed
 - **Breaking:** the package now requires Node.js 24.22.3 or later. `engines.node`
   was `>=24`, so a consumer on an earlier 24.x installed it and ran the Brotli

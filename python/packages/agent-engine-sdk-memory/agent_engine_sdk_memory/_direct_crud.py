@@ -448,11 +448,15 @@ class _EmptyTenancyCrudClient:
         *,
         memory_type: str,
         content: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
         contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemorySaveResult:
         body = custom_save_body(
-            content=content, tags=tags, contextual_metadata=contextual_metadata
+            content=content,
+            metadata=metadata,
+            contextual_metadata=contextual_metadata,
+            tags=tags,
         )
         resp = self._t.post(
             f"{self._base}{_TYPES_SUFFIX}/{quote(memory_type, safe='')}",
@@ -468,10 +472,13 @@ class _EmptyTenancyCrudClient:
         *,
         memory_type: str,
         query: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
         top_k: int = 10,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemoryRetrieveResult:
-        body = custom_retrieve_body(query=query, top_k=top_k, tags=tags)
+        body = custom_retrieve_body(
+            query=query, top_k=top_k, metadata_filter=metadata_filter, tags=tags
+        )
         resp = self._t.post(
             f"{self._base}{_TYPES_SUFFIX}/{quote(memory_type, safe='')}/retrieve",
             body,

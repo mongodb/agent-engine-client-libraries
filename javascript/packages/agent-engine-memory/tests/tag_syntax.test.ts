@@ -77,46 +77,46 @@ describe("validateTagSyntax", () => {
 
   it("rejects an empty path", () => {
     expect(() => validateTagSyntax({ "": "x" })).toThrow(
-      "tag '' must have a non-empty path",
+      "metadata key '' must have a non-empty path",
     );
   });
 
   it("rejects an empty segment", () => {
     expect(() => validateTagSyntax({ "a.": "x" })).toThrow(
-      "tag 'a.' must have a non-empty path",
+      "metadata key 'a.' must have a non-empty path",
     );
   });
 
   it("rejects two-level dotted keys", () => {
     expect(() => validateTagSyntax({ "a.b.c": "x" })).toThrow(
-      "tag 'a.b.c': nesting is at most one level deep",
+      "metadata key 'a.b.c': nesting is at most one level deep",
     );
   });
 
   it("rejects two-level nested objects", () => {
     expect(() => validateTagSyntax({ a: { b: { c: "x" } } })).toThrow(
-      "tag 'a': nesting is at most one level deep",
+      "metadata key 'a': nesting is at most one level deep",
     );
   });
 
   it("rejects an empty group", () => {
     expect(() => validateTagSyntax({ a: {} })).toThrow(
-      "tag group 'a' must contain at least one key",
+      "metadata key group 'a' must contain at least one key",
     );
   });
 
   it("rejects non-scalar values", () => {
     expect(() => validateTagSyntax({ a: ["x"] })).toThrow(
-      "tag 'a' must be a non-empty string, number, or boolean",
+      "metadata key 'a' must be a non-empty string, number, or boolean",
     );
     expect(() => validateTagSyntax({ a: null })).toThrow(
-      "tag 'a' must be a non-empty string, number, or boolean",
+      "metadata key 'a' must be a non-empty string, number, or boolean",
     );
   });
 
   it("rejects empty string values", () => {
     expect(() => validateTagSyntax({ a: "  " })).toThrow(
-      "tag 'a' must have a non-empty string value",
+      "metadata key 'a' must have a non-empty string value",
     );
   });
 
@@ -153,7 +153,7 @@ describe("non-finite number tags", () => {
   // server never agreed to, so the client rejects them instead.
   it.each([NaN, Infinity, -Infinity])("rejects %s", (value) => {
     expect(() => validateTagSyntax({ score: value })).toThrow(
-      "tag 'score' must be a finite number",
+      "metadata key 'score' must be a finite number",
     );
   });
 
@@ -163,7 +163,7 @@ describe("non-finite number tags", () => {
 
   it("rejects a non-finite value inside a nested group", () => {
     expect(() => validateTagSyntax({ profile: { score: NaN } })).toThrow(
-      "tag 'profile.score' must be a finite number",
+      "metadata key 'profile.score' must be a finite number",
     );
   });
 

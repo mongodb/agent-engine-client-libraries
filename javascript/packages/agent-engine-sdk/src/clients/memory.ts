@@ -153,6 +153,20 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Node prints every emitWarning call, so an agent that passes tags in a loop
+// would write one line per call.
+const warnedTagsReplacements = new Set<string>();
+
+function warnTagsDeprecated(replacement: string): void {
+  if (warnedTagsReplacements.has(replacement)) return;
+  warnedTagsReplacements.add(replacement);
+  process.emitWarning(
+    "tags is deprecated and will be removed in a future release; " +
+      `use ${replacement}`,
+    { type: "DeprecationWarning", code: "AE_MEMORY_TAGS_DEPRECATED" },
+  );
+}
+
 /**
  * HTTP client for the Memory Server.
  *
@@ -1333,12 +1347,23 @@ export class MemoryClient {
   async createCustom(params: {
     memoryType: string;
     content: string;
+    metadata?: Record<string, unknown> | null;
+    /** @deprecated Use `metadata`. Sent to the platform unchanged. */
     tags?: Record<string, unknown> | null;
     contextualMetadata?: Record<string, unknown> | null;
     signal?: AbortSignal;
   }): Promise<CustomMemorySaveResult> {
     const body: Record<string, unknown> = { content: params.content };
-    if (params.tags != null) body.tags = params.tags;
+    if (params.tags != null) {
+      if (params.metadata != null) {
+        throw new TypeError("pass metadata or the deprecated tags, not both");
+      }
+      warnTagsDeprecated("metadata");
+      // A platform that predates the metadata fields accepts only tags.
+      body.tags = params.tags;
+    } else if (params.metadata != null) {
+      body.metadata = params.metadata;
+    }
     if (params.contextualMetadata != null) {
       body.contextual_metadata = params.contextualMetadata;
     }
@@ -1355,6 +1380,12 @@ export class MemoryClient {
   async retrieveCustom(params: {
     memoryType: string;
     query: string;
+    /** Equality filters. Each key is a full `metadata.<key>` path. */
+    metadataFilter?: Record<string, unknown> | null;
+    /**
+     * @deprecated Use `metadataFilter`. These keys have no `metadata.` prefix.
+     * Sent to the platform unchanged.
+     */
     tags?: Record<string, unknown> | null;
     topK?: number;
     signal?: AbortSignal;
@@ -1363,7 +1394,17 @@ export class MemoryClient {
       query: params.query,
       top_k: params.topK ?? 10,
     };
-    if (params.tags != null) body.tags = params.tags;
+    if (params.tags != null) {
+      if (params.metadataFilter != null) {
+        throw new TypeError(
+          "pass metadataFilter or the deprecated tags, not both",
+        );
+      }
+      warnTagsDeprecated("metadataFilter");
+      body.tags = params.tags;
+    } else if (params.metadataFilter != null) {
+      body.metadata_filter = params.metadataFilter;
+    }
     return this.request(
       "POST",
       `/types/${encodeIdSegment(params.memoryType)}/retrieve`,

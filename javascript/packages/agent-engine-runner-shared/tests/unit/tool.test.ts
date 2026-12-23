@@ -20,6 +20,9 @@
  */
 
 import Fastify from "fastify";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ROOT_CONTEXT,
   SpanStatusCode,
@@ -58,6 +61,8 @@ import {
   type ITenantRuntime,
   type ServerToolFn,
   OpenInferenceSpanKind,
+  McpLockError,
+  RuntimeMCPConfigSchema,
   type ToolPodExecuteRequest,
   type ToolPodExecuteResponse,
 } from "../../src/index.js";
@@ -1136,6 +1141,163 @@ describe("ToolServer resolveTool MCP fallback", () => {
 
     expect(resp.status).toBe("error");
     expect(resp.error).toContain("Unknown tool");
+  });
+});
+
+describe("ToolServer MCP calls against mcp-tools.lock.json", () => {
+  const LOCKED_URL = "https://mcp.linear.example.com/mcp";
+  const tmpDirs: string[] = [];
+
+  beforeEach(() => makeMcpToolCallableMock.mockReset());
+  afterEach(() => {
+    for (const dir of tmpDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * A Tool Pod whose agent.yaml sits beside an mcp-tools.lock.json.
+   *
+   * `lockedTools` maps each locked server to its recorded tool names; with
+   * `null` no lock file is written.
+   */
+  function lockedServer(
+    servers: Record<string, unknown>,
+    lockedTools: Record<string, string[]> | null,
+  ): ToolServer {
+    const dir = mkdtempSync(join(tmpdir(), "tool-pod-lock-"));
+    tmpDirs.push(dir);
+    const agentYaml = join(dir, "agent.yaml");
+    writeFileSync(agentYaml, "name: locked-agent\n");
+    if (lockedTools !== null) {
+      const lock = {
+        version: 1,
+        servers: Object.entries(lockedTools).map(([name, tools]) => ({
+          name,
+          url: LOCKED_URL,
+          resource: LOCKED_URL,
+          tools: tools.map((tool) => ({
+            name: tool,
+            description: "",
+            input_schema: { type: "object" },
+          })),
+        })),
+      };
+      writeFileSync(join(dir, "mcp-tools.lock.json"), JSON.stringify(lock));
+    }
+    const runtime = makeMockRuntime();
+    runtime.tools = {};
+    const config = new RuntimeAgentConfig({
+      path: agentYaml,
+      mcp: RuntimeMCPConfigSchema.parse({ servers }),
+    });
+    runtime.getAgentConfig = () => config;
+    return makeServer(runtime);
+  }
+
+  function execute(
+    server: ToolServer,
+    tool: string,
+    overrides: Partial<ToolPodExecuteRequest> = {},
+  ): Promise<ToolPodExecuteResponse> {
+    return (server as unknown as ServerWithPrivates).doHandleExecute({
+      execution_id: "exec-1",
+      tool_name: `linear__${tool}`,
+      arguments: {},
+      session_id: "session-1",
+      metadata: { mcp_server: "linear", mcp_tool: tool },
+      ...overrides,
+    });
+  }
+
+  test.each([
+    [
+      "recorded-tool-of-a-locked-server",
+      {
+        linear: {
+          url: LOCKED_URL,
+          auth: { type: "bearer_env", token_env: "LINEAR_TOKEN" },
+        },
+      },
+      { linear: ["list"] },
+    ],
+    ["url-server-without-a-lock", { linear: { url: LOCKED_URL } }, null],
+  ])(
+    "calls a tool the lock records or a server without a lock (%s)",
+    async (_case, servers, lockedTools) => {
+      const mcpCallable = vi.fn(async () => ({
+        content: [{ type: "text", text: "ok" }],
+        structuredContent: null,
+        isError: false,
+      }));
+      makeMcpToolCallableMock.mockReturnValue(mcpCallable);
+      const server = lockedServer(servers, lockedTools);
+      await server.onStartup();
+
+      const response = await execute(server, "list", {
+        arguments: { q: 1 },
+      });
+
+      expect(response.status).toBe("success");
+      expect(mcpCallable).toHaveBeenCalledWith({ q: 1 });
+      expect(makeMcpToolCallableMock).toHaveBeenCalledWith(
+        expect.objectContaining({ toolName: "list" }),
+      );
+    },
+  );
+
+  test.each([
+    [
+      "oauth-app-unrecorded-tool",
+      { linear: {} },
+      { linear: ["list"] },
+      "delete",
+      "recorded in mcp-tools.lock.json",
+    ],
+    [
+      "empty-allowed-tools",
+      { linear: { url: LOCKED_URL, allowed_tools: [] } },
+      null,
+      "list",
+      "is not in allowed_tools",
+    ],
+    [
+      "bearer-env-unrecorded-tool",
+      {
+        linear: {
+          url: LOCKED_URL,
+          auth: { type: "bearer_env", token_env: "LINEAR_TOKEN" },
+        },
+      },
+      { linear: ["list"] },
+      "delete",
+      "recorded in mcp-tools.lock.json",
+    ],
+  ])(
+    "refuses a tool outside the recorded catalog or allowed_tools (%s)",
+    async (_case, servers, lockedTools, tool, refusal) => {
+      const server = lockedServer(servers, lockedTools);
+      await server.onStartup();
+
+      const response = await execute(server, tool);
+
+      expect(response.status).toBe("error");
+      expect(response.error).toContain(`tool '${tool}' is not`);
+      expect(response.error).toContain(refusal);
+      expect(makeMcpToolCallableMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test("startup fails when an OAuth app server has no lock entry", async () => {
+    const server = lockedServer({ linear: {} }, null);
+
+    const error = await server.onStartup().then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(McpLockError);
+    expect((error as Error).message).toContain("linear");
   });
 });
 

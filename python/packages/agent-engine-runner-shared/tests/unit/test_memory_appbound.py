@@ -1245,14 +1245,15 @@ def test_create_custom_delegates_to_tenant_runtime() -> None:
     result = client.create_custom(
         memory_type="tickets",
         content="c",
-        tags={"queue": "billing"},
+        metadata={"queue": "billing"},
         contextual_metadata=None,
     )
     tenant.save_custom.assert_called_once_with(
         memory_type="tickets",
         content="c",
-        tags={"queue": "billing"},
+        metadata={"queue": "billing"},
         contextual_metadata=None,
+        tags=None,
     )
     assert result.id == "m1"
 
@@ -1261,12 +1262,15 @@ def test_retrieve_custom_delegates_to_tenant_runtime() -> None:
     tenant = MagicMock()
     tenant.retrieve_custom.return_value = CustomMemoryRetrieveResult(results=[], count=0)
     client = AppBoundCrudClient(tenant)
-    result = client.retrieve_custom(memory_type="tickets", query="q", tags=None, top_k=10)
+    result = client.retrieve_custom(
+        memory_type="tickets", query="q", metadata_filter=None, top_k=10
+    )
     tenant.retrieve_custom.assert_called_once_with(
         memory_type="tickets",
         query="q",
-        tags=None,
+        metadata_filter=None,
         top_k=10,
+        tags=None,
     )
     assert result.count == 0
 

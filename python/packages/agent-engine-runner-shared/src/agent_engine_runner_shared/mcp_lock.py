@@ -177,12 +177,13 @@ def load_mcp_lock(agent_yaml_path: Path | None) -> McpLock | None:
     return parse_mcp_lock(text)
 
 
-def reconcile_mcp_tools(config: RuntimeMCPConfig, lock: McpLock | None) -> list[MCPToolBinding]:
-    """Build the tool bindings for every configured server, in config order.
+def check_mcp_lock(config: RuntimeMCPConfig, lock: McpLock | None) -> None:
+    """Raise ``McpLockError`` unless ``lock`` agrees with ``agent.yaml``.
 
-    A server with no ``url`` requires its lock entry and takes the lock's url.
-    A server with a ``url`` uses its lock entry only when the entry's url equals
-    it, and lists the server when no entry is recorded.
+    Every server with no ``url`` needs a lock entry; every lock entry needs a
+    configured server, the same ``url`` when one is configured, and exactly the
+    server's ``allowed_tools`` when those are set. Runtimes run it before
+    binding tools and the Tool Pod at startup, so both refuse the same lock.
     """
 
     broker_bound = [name for name, server in config.servers.items() if server.url is None]
@@ -220,6 +221,18 @@ def reconcile_mcp_tools(config: RuntimeMCPConfig, lock: McpLock | None) -> list[
                 f"{LOCK_FILE_NAME} tools for server {name!r} disagree with allowed_tools: "
                 f"{differing}"
             )
+
+
+def reconcile_mcp_tools(config: RuntimeMCPConfig, lock: McpLock | None) -> list[MCPToolBinding]:
+    """Build the tool bindings for every configured server, in config order.
+
+    A server with no ``url`` requires its lock entry and takes the lock's url.
+    A server with a ``url`` uses its lock entry only when the entry's url equals
+    it, and lists the server when no entry is recorded.
+    """
+
+    check_mcp_lock(config, lock)
+    locked = lock.servers if lock is not None else {}
 
     to_list = RuntimeMCPConfig(
         servers={
@@ -269,6 +282,7 @@ __all__ = [
     "McpLockServer",
     "McpLockTool",
     "build_mcp_tools",
+    "check_mcp_lock",
     "load_mcp_lock",
     "parse_mcp_lock",
     "reconcile_mcp_tools",

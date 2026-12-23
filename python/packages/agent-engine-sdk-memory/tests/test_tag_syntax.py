@@ -94,49 +94,51 @@ class TestValidateTagSyntax:
 
     def test_rejects_empty_path(self) -> None:
         with pytest.raises(
-            MemoryClientError, match=r"tag '' must have a non-empty path"
+            MemoryClientError, match=r"metadata key '' must have a non-empty path"
         ):
             validate_tag_syntax({"": "x"})
 
     def test_rejects_empty_segment(self) -> None:
         with pytest.raises(
-            MemoryClientError, match=r"tag 'a\.' must have a non-empty path"
+            MemoryClientError, match=r"metadata key 'a\.' must have a non-empty path"
         ):
             validate_tag_syntax({"a.": "x"})
 
     def test_rejects_two_level_dotted(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag 'a\.b\.c': nesting is at most one level deep"
+            ValueError,
+            match=r"metadata key 'a\.b\.c': nesting is at most one level deep",
         ):
             validate_tag_syntax({"a.b.c": "x"})
 
     def test_rejects_dotted_key_with_mapping_value(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag 'a\.b': nesting is at most one level deep"
+            ValueError, match=r"metadata key 'a\.b': nesting is at most one level deep"
         ):
             validate_tag_syntax({"a.b": {"c": "x"}})
 
     def test_rejects_two_level_nested_mapping(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag 'a': nesting is at most one level deep"
+            ValueError, match=r"metadata key 'a': nesting is at most one level deep"
         ):
             validate_tag_syntax({"a": {"b": {"c": "x"}}})
 
     def test_rejects_empty_group(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag group 'a' must contain at least one key"
+            ValueError, match=r"metadata key group 'a' must contain at least one key"
         ):
             validate_tag_syntax({"a": {}})
 
     def test_rejects_non_scalar_value(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag 'a' must be a non-empty string, number, or boolean"
+            ValueError,
+            match=r"metadata key 'a' must be a non-empty string, number, or boolean",
         ):
             validate_tag_syntax({"a": ["x"]})
 
     def test_rejects_empty_string_value(self) -> None:
         with pytest.raises(
-            ValueError, match=r"tag 'a' must have a non-empty string value"
+            ValueError, match=r"metadata key 'a' must have a non-empty string value"
         ):
             validate_tag_syntax({"a": "  "})
 
@@ -157,7 +159,7 @@ class TestNonFiniteFloatTags:
     def test_rejects_non_finite_floats(self, value: float) -> None:
         with pytest.raises(MemoryClientError) as exc:
             validate_tag_syntax({"score": value})
-        assert str(exc.value) == "tag 'score' must be a finite number"
+        assert str(exc.value) == "metadata key 'score' must be a finite number"
 
     @pytest.mark.parametrize("value", [1.5, 0.0, -3.25, 1e308])
     def test_accepts_finite_floats(self, value: float) -> None:
@@ -166,7 +168,7 @@ class TestNonFiniteFloatTags:
     def test_rejects_non_finite_inside_a_nested_group(self) -> None:
         with pytest.raises(MemoryClientError) as exc:
             validate_tag_syntax({"profile": {"score": float("nan")}})
-        assert str(exc.value) == "tag 'profile.score' must be a finite number"
+        assert str(exc.value) == "metadata key 'profile.score' must be a finite number"
 
     def test_forwards_oversized_ints_for_the_server_to_judge(self) -> None:
         # The int64 bound is server-owned: the value survives JSON intact, so

@@ -249,16 +249,20 @@ export interface MemoryCrudClient {
   createCustom(args: {
     memoryType: string;
     content: string;
-    tags?: Record<string, unknown> | null;
+    metadata?: Record<string, unknown> | null;
     contextualMetadata?: Record<string, unknown> | null;
+    /** @deprecated The previous name of `metadata`, sent unchanged. */
+    tags?: Record<string, unknown> | null;
   }): Promise<CustomMemorySaveResult>;
 
   /** Identity is stamped by the platform. */
   retrieveCustom(args: {
     memoryType: string;
     query: string;
-    tags?: Record<string, unknown> | null;
+    metadataFilter?: Record<string, unknown> | null;
     topK?: number;
+    /** @deprecated The previous filter form, sent unchanged. */
+    tags?: Record<string, unknown> | null;
   }): Promise<CustomMemoryRetrieveResult>;
 
   /** Optional: release underlying resources. */

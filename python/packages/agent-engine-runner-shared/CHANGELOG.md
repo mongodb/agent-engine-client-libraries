@@ -8,11 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `in_agent_sandbox()`: whether the process runs in the agent sandbox. An LLM
+  builder can use it to skip its missing-key check there, since model calls run
+  in the tool sandbox. It is false when `RUNNER_MODE` is unset.
 - `encode_tool_failure` and `decode_tool_failure`: a framework adapter can keep
   a tool call's failure in its own checkpoint and raise it again later, in this
   process or another, with the same error type and fields.
 
 ### Changed
+- **Breaking:** `TenantRuntime.save_custom` takes `metadata`, and
+  `TenantRuntime.retrieve_custom` takes `metadata_filter`, whose keys are full
+  paths such as `"metadata.tier"`. A platform release that predates those
+  request fields rejects such a call. `tags` is now a keyword after the other
+  arguments, so a caller that passed it by position must name it; it is
+  deprecated and is sent unchanged. The `MemoryEngineProtocol` methods
+  `create_custom` and `retrieve_custom` take the same arguments.
 - **Breaking:** the runner server no longer serves its workload port over
   plaintext by default. A boot that the platform stamps with
   `AGENTIC_WORKLOAD_MTLS_SERVING=1` serves mutual TLS from the mounted

@@ -1,6 +1,6 @@
 # test-agent
 
-A minimal deployable agent with controllable hooks. It is **not a mock** — it runs inside the local stack (orchestration engine, agent execution runtime, and tool pod) and is exercised via real HTTP calls.
+A minimal deployable agent with controllable hooks. It is **not a mock** — it runs inside the local stack (orchestration engine, agent sandbox, and tool sandbox) and is exercised via real HTTP calls.
 
 ## Purpose
 
@@ -30,8 +30,8 @@ Services start at:
 | Service | URL |
 |---------|-----|
 | OE (Orchestration Engine) | http://localhost:8000 |
-| AER (Agent Execution Runtime) | http://localhost:8001 |
-| Tool Pod | http://localhost:8002 |
+| Agent sandbox | http://localhost:8001 |
+| Tool sandbox | http://localhost:8002 |
 | MongoDB | mongodb://localhost:27017 |
 
 ## Example requests
@@ -104,5 +104,5 @@ test-agent/
 
 ## Known limitations
 
-- `save_semantic` (memory write) is called correctly but will fail silently in the Tool Pod because the generated `docker-compose.yml` does not set `MONGODB_URI` for that container. Memory persistence is visible from the agent execution runtime container.
+- `save_semantic` (memory write) is called correctly but will fail silently in the tool sandbox because the generated `docker-compose.yml` does not set `MONGODB_URI` for that container. Memory persistence is visible from the agent sandbox container.
 - `user_id` is hardcoded to `"test-user"` — this agent is only intended for isolated local test environments.

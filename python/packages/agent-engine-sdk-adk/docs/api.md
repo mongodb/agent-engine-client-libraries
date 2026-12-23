@@ -35,7 +35,7 @@ class LLMRegistrationDriftError(RuntimeError)
 
 A per-execution build registered a different LLM id set.
 
-Distinct from an ordinary build failure so the Tool Pod can tell a registry
+Distinct from an ordinary build failure so the tool sandbox can tell a registry
 that has drifted from one that merely failed to build: a drifted registry is
 not a usable partial discovery. The marker attribute lets runner-shared
 recognise it without importing this SDK, which it is not allowed to do.
@@ -138,8 +138,9 @@ def get_current_user_id() -> str | None
 
 Return the user id of the currently-executing request, if any.
 
-Backed by the request-scoped context agent-engine-runner-shared sets on the AER
-before invoking the agent, so tools can attribute writes to the caller.
+Backed by the request-scoped context agent-engine-runner-shared sets on the
+agent sandbox before invoking the agent, so tools can attribute writes to the
+caller.
 
 <a id="agent_engine_sdk_adk.runtime.App.tools"></a>
 
@@ -151,7 +152,7 @@ def tools() -> list[Any]
 
 Return tool callables ready for an ADK agent builder.
 
-In AER mode, wrap each tool with SecureToolWrapper. Authors
+In agent sandbox mode, wrap each tool with SecureToolWrapper. Authors
 apply native ADK HITL constructors to these returned callables:
 ``FunctionTool(fn, require_confirmation=True)`` and
 ``LongRunningFunctionTool(fn)``. Do not wrap the raw ``@app.tool``
@@ -160,7 +161,7 @@ function; that has not gone through the secure wrapper yet.
 Tools discovered from ``agent.yaml`` ``mcp.servers`` entries are
 returned as ready-made ADK tools carrying the server's JSON schema;
 their calls also route through the secure wrapper, with the MCP
-identity OE forwards to the Tool Pod.
+identity OE forwards to the tool sandbox.
 
 <a id="agent_engine_sdk_adk.runtime.App.tool"></a>
 
@@ -220,14 +221,14 @@ actually make.
 
 **Registering LLMs under ``per-execution``.** Register every ``llm_id``
 the agent could ever use *before* any construction that depends on the
-invocation context. The Tool Pod discovers an agent's registered ids by
+invocation context. The tool sandbox discovers an agent's registered ids by
 building it with no invocation context, so a builder that needs context
 cannot be built there; it keeps whatever was registered before such a
 build failed. Reading context is fine, and reading it *before* the
 registrations is what breaks discovery.
 
 The registered set must also be the same on every invocation, because
-the Tool Pod resolves a model by ``llm_id`` against a registry built
+the tool sandbox resolves a model by ``llm_id`` against a registry built
 once per pod. Vary which id the agent *binds* per caller; do not vary
 which ids are *registered*. A per-execution build that registers a
 different set fails at the build, rather than mid-execution when the pod
@@ -266,7 +267,7 @@ Wrap an ADK LLM for audited I/O through the Orchestration Engine.
 
 **Returns**:
 
-  SecureLlm in AER mode; the raw *llm* in TOOL mode.
+  SecureLlm in agent sandbox mode; the raw *llm* in tool sandbox mode.
 
 <a id="agent_engine_sdk_adk.runtime.App.build_graph"></a>
 
@@ -347,7 +348,7 @@ def cancelled_history_scope(ctx: RequestContext,
                             input: AgentInput) -> Generator[CancelledHistory]
 ```
 
-Expose cancellation capture to the shared AER reporting lifecycle.
+Expose cancellation capture to the shared agent sandbox reporting lifecycle.
 
 The runner enters this scope before the durable attempt's work runs, so a
 Stop that tears the run down mid-turn can still retain the stopped

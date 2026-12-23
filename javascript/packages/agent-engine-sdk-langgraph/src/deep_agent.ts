@@ -115,7 +115,7 @@ function loadSubagentSkillPaths(
 }
 
 /**
- * Create a deep-agent graph pre-configured for Atlas Agent Engine AER. Resolves relative
+ * Create a deep-agent graph pre-configured for the Atlas Agent Engine agent sandbox. Resolves relative
  * skill paths, validates the subagent tree, then delegates to deepagents'
  * `createDeepAgent`.
  *

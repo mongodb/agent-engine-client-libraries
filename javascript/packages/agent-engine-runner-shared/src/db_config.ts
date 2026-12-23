@@ -38,7 +38,7 @@ const resolvedStoreDb: Record<string, Promise<string>> = {};
  * Return the per-project-scoped store DB name, resolved once and cached.
  *
  * Applies the same resolution the OE uses ({@link resolveEffectiveDb}) against
- * the live cluster, so the AER/SDK writers converge on the same database the OE
+ * the live cluster, so the runner/SDK writers converge on the same database the OE
  * reads. `base` defaults to {@link getStoreDbName}. Explicit values are
  * returned exactly and skip discovery.
  */

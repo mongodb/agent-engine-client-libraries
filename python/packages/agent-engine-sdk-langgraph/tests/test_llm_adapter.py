@@ -192,7 +192,13 @@ class TestLangChainLLMAdapterInit:
         adapter = LangChainLLMAdapter(mock_llm, tools=tools)
 
         mock_llm.bind_tools.assert_called_once_with(
-            [{"name": "search", "description": "search", "parameters": {}}]
+            [
+                {
+                    "name": "search",
+                    "description": "search",
+                    "parameters": {},
+                }
+            ]
         )
         assert adapter._llm is mock_bound
 
@@ -214,7 +220,13 @@ class TestLangChainLLMAdapterInit:
         LangChainLLMAdapter(mock_llm, tools=tools, tool_choice="Brief")
 
         mock_llm.bind_tools.assert_called_once_with(
-            [{"name": "Brief", "description": "brief", "parameters": {}}],
+            [
+                {
+                    "name": "Brief",
+                    "description": "brief",
+                    "parameters": {},
+                }
+            ],
             tool_choice="Brief",
         )
 
@@ -238,7 +250,13 @@ class TestLangChainLLMAdapterInit:
         LangChainLLMAdapter(mock_llm, tools=tools, tool_choice=False)
 
         mock_llm.bind_tools.assert_called_once_with(
-            [{"name": "Brief", "description": "brief", "parameters": {}}],
+            [
+                {
+                    "name": "Brief",
+                    "description": "brief",
+                    "parameters": {},
+                }
+            ],
             tool_choice=False,
         )
 

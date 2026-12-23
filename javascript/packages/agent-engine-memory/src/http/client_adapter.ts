@@ -101,6 +101,29 @@ export interface MemoryClientAdapterOptions {
   timeout?: number;
 }
 
+/**
+ * True when a platform that predates the metadata request fields refused
+ * them. Such a platform reports each one as an unknown body field.
+ */
+function rejectsMetadataFields(message: string): boolean {
+  let detail: unknown;
+  try {
+    detail = (JSON.parse(message) as { detail?: unknown } | null)?.detail;
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(detail)) return false;
+  return detail.some((raw: unknown) => {
+    if (raw === null || typeof raw !== "object") return false;
+    const item = raw as { type?: unknown; loc?: unknown };
+    if (item.type !== "extra_forbidden" || !Array.isArray(item.loc)) {
+      return false;
+    }
+    const field: unknown = item.loc[item.loc.length - 1];
+    return field === "metadata" || field === "metadata_filter";
+  });
+}
+
 /** A single `MemoryClient`-backed runtime + CRUD client for the `Memory` facade. */
 export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
   private readonly retry: MemoryClient;
@@ -632,6 +655,14 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
           { cause: mapped },
         );
       }
+      if (mapped.status === 422 && rejectsMetadataFields(message)) {
+        return new MemoryNotSupportedError(
+          "this platform version does not accept metadata for custom memory " +
+            "types; save/retrieve with metadata requires a newer platform " +
+            "release",
+          { cause: mapped },
+        );
+      }
     }
     return mapped;
   }
@@ -643,8 +674,9 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
       const r = await this.noRetry.createCustom({
         memoryType: args.memoryType,
         content: args.content,
-        tags: args.tags,
+        metadata: args.metadata,
         contextualMetadata: args.contextualMetadata,
+        tags: args.tags,
       });
       return CustomMemorySaveResultSchema.parse(r);
     } catch (e) {
@@ -659,8 +691,9 @@ export class MemoryClientAdapter implements MemoryRuntime, MemoryCrudClient {
       const r = await this.retry.retrieveCustom({
         memoryType: args.memoryType,
         query: args.query,
-        tags: args.tags,
+        metadataFilter: args.metadataFilter,
         topK: args.topK,
+        tags: args.tags,
       });
       return CustomMemoryRetrieveResultSchema.parse(r);
     } catch (e) {

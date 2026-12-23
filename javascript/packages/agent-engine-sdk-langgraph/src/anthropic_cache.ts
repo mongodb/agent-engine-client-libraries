@@ -37,7 +37,7 @@ const NON_CACHEABLE_BLOCK_TYPES = new Set([
 ]);
 
 /** Unwrap a `RunnableBinding` produced by `bindTools` to reach the real model. */
-function unwrapChatModel(llm: unknown): unknown {
+export function unwrapChatModel(llm: unknown): unknown {
   if (llm !== null && typeof llm === "object") {
     const bound = (llm as { bound?: unknown }).bound;
     if (bound !== undefined) return bound;

@@ -443,8 +443,9 @@ class MemoryEngineProtocol(Protocol):
         *,
         memory_type: str,
         content: str,
-        tags: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
         contextual_metadata: Optional[Dict[str, Any]] = None,
+        tags: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """
         Save a memory of a declared custom type.
@@ -452,8 +453,9 @@ class MemoryEngineProtocol(Protocol):
         Args:
             memory_type: Name of the declared custom memory type
             content: The memory content
-            tags: Optional key-value tags for filtering
+            metadata: Optional values for the declared metadata keys
             contextual_metadata: Optional metadata dict
+            tags: Deprecated name of metadata, sent to the platform unchanged
         """
         ...
 
@@ -462,8 +464,9 @@ class MemoryEngineProtocol(Protocol):
         *,
         memory_type: str,
         query: str,
-        tags: Optional[Dict[str, Any]] = None,
+        metadata_filter: Optional[Dict[str, Any]] = None,
         top_k: int = 10,
+        tags: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """
         Retrieve memories of a declared custom type by semantic query.
@@ -471,7 +474,9 @@ class MemoryEngineProtocol(Protocol):
         Args:
             memory_type: Name of the declared custom memory type
             query: Search query text
-            tags: Optional key-value tags for filtering
+            metadata_filter: Optional equality filters keyed by ``metadata.<key>``
             top_k: Maximum number of results
+            tags: Deprecated filter form without the ``metadata.`` prefix,
+                sent to the platform unchanged
         """
         ...

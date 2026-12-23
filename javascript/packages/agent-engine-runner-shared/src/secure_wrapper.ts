@@ -56,6 +56,7 @@ import {
   withExecutionSignal,
   isExecutionAborted,
 } from "./context.js";
+import { withoutA2AHeaders } from "./a2a_headers.js";
 
 /** The abort surfaced when the execution-wide signal ends a call mid-flight. */
 function executionAbortedError(cause: unknown): Error {
@@ -480,7 +481,7 @@ export class LLMInvocationError extends Error {
   /** Invoke-owner attribution. Only `"llm"` means the provider failed. */
   readonly source?: string;
   /**
-   * Machine-readable classification the tool pod stamped on the failure
+   * Machine-readable classification the tool sandbox stamped on the failure
    * (e.g. a provider credential rejection), when it did. Travels to the
    * OE/UI on the ERROR chunk metadata instead of the generic invocation
    * code so consumers can classify without string-matching prose.
@@ -608,7 +609,9 @@ async function requestOeApprovalRaw(
     provider: provider ?? null,
     scopes: scopes ?? [],
     metadata: metadata ?? {},
-    custom_headers: customHeaders,
+    // The OE forwards these to the tool pod, and tools must never hold an
+    // A2A credential, even when the OE-side strip is off.
+    custom_headers: customHeaders && withoutA2AHeaders(customHeaders),
     trace_id: traceId ?? undefined,
     span_id: spanId ?? undefined,
   };
@@ -1212,10 +1215,10 @@ function decodeToolActivityResult(
 // =============================================================================
 
 /**
- * Process-local operational step_number mint for one AER execution.
+ * Process-local operational step_number mint for one agent sandbox execution.
  *
  * Shared by SecureToolWrapper and SecureLLMProxy so parallel tools and LLM
- * calls cannot collide under a single AER. Not a multi-OE authority.
+ * calls cannot collide under a single agent sandbox. Not a multi-OE authority.
  * Node's single-threaded event loop makes a plain counter
  * safe across concurrent async tasks as long as minting stays synchronous
  * before the first await.
@@ -1274,7 +1277,7 @@ export interface ExecuteToolOptions {
   rawOnInterrupt?: boolean | undefined;
   /** The tool's `redact_fields` policy, applied to the debug argument dump. */
   redactFields?: readonly string[] | undefined;
-  /** Whether OE should return the approved call to this AER. */
+  /** Whether OE should return the approved call to this agent sandbox. */
   isLocal?: boolean | undefined;
   /** Invoke the registered tool on the current framework stack. */
   localExecutor?: (() => unknown | Promise<unknown>) | undefined;
@@ -1308,7 +1311,7 @@ export class SecureToolWrapper {
    */
   readonly oeOwnerUrl: string | null;
   private ownerUrlFailed = false;
-  /** Shared with SecureLLMProxy for this execution (single-AER assumption). */
+  /** Shared with SecureLLMProxy for this execution (single-agent-sandbox assumption). */
   readonly operationalSteps: OperationalStepSource;
   durableMemory: DurableMemoryState | null = null;
   /**
@@ -2245,7 +2248,7 @@ export interface CreateSecureToolFunctionOptions {
   toolDeclaredFormat?: ToolResponseFormat | undefined;
   /** The tool's `redact_fields` policy, forwarded to the wrapper's debug argument dump. */
   redactFields?: readonly string[] | undefined;
-  /** Whether to execute the approved tool on the current AER stack. */
+  /** Whether to execute the approved tool on the current agent sandbox stack. */
   isLocal?: boolean | undefined;
   /** Identify framework-owned native control-flow errors. */
   isFrameworkControlFlow?: ((error: unknown) => boolean) | undefined;

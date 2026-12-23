@@ -765,14 +765,16 @@ class AppBoundCrudClient:
         *,
         memory_type: str,
         content: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
         contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemorySaveResult:
         return self._runtime.save_custom(
             memory_type=memory_type,
             content=content,
-            tags=dict(tags) if tags is not None else None,
+            metadata=dict(metadata) if metadata is not None else None,
             contextual_metadata=contextual_metadata,
+            tags=dict(tags) if tags is not None else None,
         )
 
     def retrieve_custom(
@@ -780,14 +782,16 @@ class AppBoundCrudClient:
         *,
         memory_type: str,
         query: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
         top_k: int = 10,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemoryRetrieveResult:
         return self._runtime.retrieve_custom(
             memory_type=memory_type,
             query=query,
-            tags=dict(tags) if tags is not None else None,
+            metadata_filter=(dict(metadata_filter) if metadata_filter is not None else None),
             top_k=top_k,
+            tags=dict(tags) if tags is not None else None,
         )
 
 

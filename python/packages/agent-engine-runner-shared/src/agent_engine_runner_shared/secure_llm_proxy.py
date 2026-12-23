@@ -150,6 +150,41 @@ def _review_halt_from_result(result: Any) -> _ReviewHalt | None:
     )
 
 
+def _with_defer_loading(tool: Any, schema: LLMToolSchema) -> LLMToolSchema:
+    """Carry a tool's ``defer_loading`` extra onto its serialized schema.
+
+    LangChain keeps provider options in ``tool.extras``, which the call schema omits,
+    so a deferred tool would reach the Tool Pod as an ordinary one. Only a boolean
+    ``true`` is forwarded: ``extras`` is agent-controlled and reaches a provider
+    request.
+    """
+    extras = getattr(tool, "extras", None)
+    if isinstance(extras, dict) and extras.get("defer_loading") is True:
+        return schema.model_copy(update={"defer_loading": True})
+    return schema
+
+
+def _tool_schema_from_call_schema(tool: Any, tool_call_schema: dict[str, Any]) -> LLMToolSchema:
+    """Build the canonical schema from a tool's call schema.
+
+    A call schema already carrying ``name`` or ``function`` is used as is. A bare
+    JSON Schema gets the tool's own ``name`` and ``description`` and becomes
+    ``parameters``.
+    """
+    if "name" in tool_call_schema or "function" in tool_call_schema:
+        return LLMToolSchema.model_validate(tool_call_schema)
+    parameters = {k: v for k, v in tool_call_schema.items() if k != "description"}
+    raw_name = getattr(tool, "name", None)
+    raw_description = getattr(tool, "description", None)
+    return LLMToolSchema(
+        name=raw_name if isinstance(raw_name, str) else tool_call_schema.get("title"),
+        description=raw_description
+        if isinstance(raw_description, str)
+        else tool_call_schema.get("description"),
+        parameters=parameters,
+    )
+
+
 class SecureLLMProxy:
     """Framework-neutral proxy for secure LLM calls through OE.
 
@@ -176,7 +211,7 @@ class SecureLLMProxy:
         self.execution_id = execution_id
         self.model_name = model_name
         self.bound_tools = bound_tools
-        # Forwarded to the tool pod's bind_tools call so a forced tool choice
+        # Forwarded to the tool sandbox's bind_tools call so a forced tool choice
         # (e.g. with_structured_output) survives the OE round-trip.
         self.bound_tool_choice = bound_tool_choice
         self.llm_id = llm_id
@@ -220,30 +255,16 @@ class SecureLLMProxy:
         for tool in self.bound_tools:
             if hasattr(tool, "tool_call_schema"):
                 tool_call_schema = tool.tool_call_schema
+                if not isinstance(tool_call_schema, dict) and hasattr(tool_call_schema, "schema"):
+                    # A Pydantic args schema (every ``@tool`` / StructuredTool):
+                    # ``.schema()`` is bare JSON Schema with no tool name.
+                    tool_call_schema = tool_call_schema.schema()
                 if isinstance(tool_call_schema, dict):
-                    if "name" in tool_call_schema or "function" in tool_call_schema:
-                        serialized.append(LLMToolSchema.model_validate(tool_call_schema))
-                    else:
-                        parameters = {
-                            key: value
-                            for key, value in tool_call_schema.items()
-                            if key != "description"
-                        }
-                        raw_name = getattr(tool, "name", None)
-                        raw_description = getattr(tool, "description", None)
-                        serialized.append(
-                            LLMToolSchema(
-                                name=raw_name
-                                if isinstance(raw_name, str)
-                                else tool_call_schema.get("title"),
-                                description=raw_description
-                                if isinstance(raw_description, str)
-                                else tool_call_schema.get("description"),
-                                parameters=parameters,
-                            )
+                    serialized.append(
+                        _with_defer_loading(
+                            tool, _tool_schema_from_call_schema(tool, tool_call_schema)
                         )
-                elif hasattr(tool_call_schema, "schema"):
-                    serialized.append(LLMToolSchema.model_validate(tool_call_schema.schema()))
+                    )
                 else:
                     logger.warning(
                         "SecureLLMProxy: Skipping unrecognized tool_call_schema type %s",

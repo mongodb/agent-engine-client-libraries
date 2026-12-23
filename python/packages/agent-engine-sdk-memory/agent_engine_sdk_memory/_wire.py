@@ -24,10 +24,15 @@ def utc_iso(moment: datetime | None) -> str | None:
 def custom_save_body(
     *,
     content: str,
-    tags: Mapping[str, Any] | None,
+    metadata: Mapping[str, Any] | None,
     contextual_metadata: dict[str, Any] | None,
+    tags: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    # The deprecated tags argument goes out under its own name: a platform
+    # that predates the metadata fields accepts only that one.
     body: dict[str, Any] = {"content": content}
+    if metadata is not None:
+        body["metadata"] = dict(metadata)
     if tags is not None:
         body["tags"] = dict(tags)
     if contextual_metadata is not None:
@@ -39,9 +44,12 @@ def custom_retrieve_body(
     *,
     query: str,
     top_k: int,
-    tags: Mapping[str, Any] | None,
+    metadata_filter: Mapping[str, Any] | None,
+    tags: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"query": query, "top_k": top_k}
+    if metadata_filter is not None:
+        body["metadata_filter"] = dict(metadata_filter)
     if tags is not None:
         body["tags"] = dict(tags)
     return body

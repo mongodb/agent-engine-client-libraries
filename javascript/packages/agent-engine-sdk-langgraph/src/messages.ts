@@ -40,6 +40,8 @@ import {
   type Message,
   type Role,
   type TextBlock,
+  type ToolAdditionBlock,
+  type ToolRemovalBlock,
 } from "@mongodb-js/agent-engine-sdk";
 import { getLogger } from "@mongodb-js/agent-engine-runner-shared";
 
@@ -244,6 +246,10 @@ function convertLcContentToPlatform(
         } else {
           logger.warn("Document block missing url; skipping");
         }
+      } else if (blockType === "tool_addition") {
+        blocks.push(b as ToolAdditionBlock);
+      } else if (blockType === "tool_removal") {
+        blocks.push(b as ToolRemovalBlock);
       } else {
         logger.warn(
           `Unknown content block type=${blockType}; serializing to TextBlock`,
@@ -423,6 +429,11 @@ function convertPlatformContentToLc(
         ...(block.mime_type !== undefined && { mime_type: block.mime_type }),
         ...(block.filename !== undefined && { filename: block.filename }),
       });
+    } else if (
+      block.type === "tool_addition" ||
+      block.type === "tool_removal"
+    ) {
+      lcBlocks.push({ ...block });
     }
   }
   if (lcBlocks.length === 0) return "";

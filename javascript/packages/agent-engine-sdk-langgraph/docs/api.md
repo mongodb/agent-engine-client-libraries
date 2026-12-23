@@ -64,6 +64,7 @@
 - **Functions**
   - [createAgentEngineDeepAgent()](#api-createagentenginedeepagent)
   - [getCallAbortSignal()](#api-getcallabortsignal)
+  - [inAgentSandbox()](#api-inagentsandbox)
   - [validateSubagentTree()](#api-validatesubagenttree)
   - [withCallInterruptSupport()](#api-withcallinterruptsupport)
 - **References**
@@ -77,8 +78,8 @@
 
 Backend that routes every operation through Atlas Agent Engine's secure path. Each
 method delegates to `SecureToolWrapper.executeTool`, which sends the request
-to the OE for policy approval and audit logging before it runs in the Tool
-Pod.
+to the OE for policy approval and audit logging before it runs in the tool
+sandbox.
 
 #### Implements
 
@@ -345,7 +346,7 @@ SandboxBackendProtocolV2.read
 readRaw(filePath): Promise<ReadRawResult>;
 ```
 
-Raw read is not backed by a dedicated wire handler; the Tool Pod exposes
+Raw read is not backed by a dedicated wire handler; the tool sandbox exposes
 only line-oriented `filesystem_read`. We wrap its text content in a v2
 FileData so binary-unaware callers still work. Genuine binary reads should
 use `downloadFiles`, which carries raw bytes base64-encoded.
@@ -403,7 +404,7 @@ SandboxBackendProtocolV2.uploadFiles
 write(filePath, content): Promise<WriteResult>;
 ```
 
-Create a new file. The Tool Pod handler is create-only — it opens the path
+Create a new file. The tool sandbox handler is create-only — it opens the path
 with `wx` and returns an already-exists error rather than overwriting — so
 use [edit](#api-edit) to modify an existing file.
 
@@ -564,7 +565,7 @@ checkpointer(): PlatformCheckpointer | null;
 
 Get the platform checkpointer for LangGraph.
 
-Lazily constructs and wraps a `MongoDBSaver` on first call in AER mode.
+Lazily constructs and wraps a `MongoDBSaver` on first call in agent sandbox mode.
 Native sessions use that saver through the request-scoped platform
 wrapper. The underlying `MongoClient` is closed by `App.close()`.
 
@@ -602,7 +603,7 @@ Release resources held by this App instance.
 deepAgent(llm, options?): any;
 ```
 
-Build a deepagents graph pre-wired for Atlas Agent Engine AER.
+Build a deepagents graph pre-wired for the Atlas Agent Engine agent sandbox.
 
 Wraps `llm` in `SecureWrappedLLM`, resolves relative skill paths, validates
 the subagent tree (string models are rejected — they would bypass OE
@@ -721,11 +722,11 @@ Mark this session finished so the platform frees its compute now.
 
 Call it when the agent is done with the session. The current turn keeps
 running and returns its result normally; once it completes, the platform
-cancels any live sub-agent runs and releases the session's AER and tool
-pods instead of holding them until the idle timeout expires.
+cancels any live sub-agent runs and releases the session's agent and tool
+sandboxes instead of holding them until the idle timeout expires.
 
 Safe to call more than once: the first call returns "requested", later
-ones "already_requested". Outside an agent run (local scripts, tool pods)
+ones "already_requested". Outside an agent run (local scripts, tool sandboxes)
 there is no session to finish and the call returns "unavailable" without
 throwing. Calling it after the turn has already ended - e.g. from a
 setTimeout or a floating promise scheduled during the turn but resolving
@@ -822,7 +823,7 @@ getTools(): readonly StructuredTool<ToolInputSchemaBase, any, any, any, unknown>
 
 Get wrapped tools for LangGraph's `ToolNode`.
 
-In AER mode, every tool is wrapped with `SecureToolWrapper` (via
+In agent sandbox mode, every tool is wrapped with `SecureToolWrapper` (via
 `createSecureToolFunction`) so executions route through OE for logging
 and policy enforcement. In other modes, the raw LangChain tools are
 returned unchanged.
@@ -855,8 +856,8 @@ llm(llm, llmId?): BaseChatModel;
 
 Wrap a LangChain LLM for audited I/O through the Orchestration Engine.
 
-In AER mode the LLM is wrapped in `SecureWrappedLLM`. In TOOL mode the raw
-LLM is returned unwrapped (the tool pod is the execution end of the chain).
+In agent sandbox mode the LLM is wrapped in `SecureWrappedLLM`. In tool sandbox mode the raw
+LLM is returned unwrapped (the tool sandbox is the execution end of the chain).
 
 For agents with a single LLM, call without `llmId`. For agents with
 multiple LLMs every call must supply a unique `llmId`:
@@ -979,7 +980,7 @@ Start the agent service.
 
 Async because the per-project store-DB name is resolved against the live
 cluster (an async listDatabases round trip in the Node driver) before the
-query plugin and checkpointer are wired, so AER writes land in the same
+query plugin and checkpointer are wired, so agent sandbox writes land in the same
 database the OE reads. The synchronous framework hooks are still registered
 before the first `await`, preserving their ordering relative to startup.
 
@@ -1086,7 +1087,7 @@ Whether this agent builds its graph per invocation.
 warmUp(): void;
 ```
 
-Build and cache the graph when explicitly requested. The TypeScript AER
+Build and cache the graph when explicitly requested. The TypeScript agent sandbox
 intentionally leaves construction on the existing lazy `/execute` path:
 this synchronous builder cannot run during standby warming without
 blocking the Node event loop and server health.
@@ -1385,7 +1386,7 @@ getSummariesForSessions(sessionIds): Promise<{
 
 A per-execution build registered a different LLM id set.
 
-Distinct from an ordinary build failure so the Tool Pod can tell a registry
+Distinct from an ordinary build failure so the tool sandbox can tell a registry
 that has drifted from one that merely failed to build: a drifted registry is
 not a usable partial discovery. The marker property lets runner-shared
 recognise it without importing this package, which it does not depend on.
@@ -1459,7 +1460,7 @@ Options for [App.deepAgent](#api-deepagent).
 
 | Property | Type | Description | Inherited from |
 | :------ | :------ | :------ | :------ |
-| <a id="api-property-backend"></a> `backend?` | `AnyBackendProtocol` | Backend for filesystem/shell ops. Defaults to `AgentEngineToolPodBackend`, so every op is OE-audited and sandboxed in the Tool Pod. Pass a custom backend (e.g. deepagents' in-memory `StateBackend`) to override — note that doing so bypasses the OE audit path. | - |
+| <a id="api-property-backend"></a> `backend?` | `AnyBackendProtocol` | Backend for filesystem/shell ops. Defaults to `AgentEngineToolPodBackend`, so every op is OE-audited and sandboxed in the tool sandbox. Pass a custom backend (e.g. deepagents' in-memory `StateBackend`) to override — note that doing so bypasses the OE audit path. | - |
 | <a id="api-property-checkpointer-1"></a> `checkpointer?` | `boolean` \| `BaseCheckpointSaver`\<`number`\> | Checkpointer selection. Omitted (`undefined`) resolves to `app.checkpointer()` (MongoDB when configured, else none). `false` disables checkpointing. A `BaseCheckpointSaver` instance is used directly. Note the mapping differs from Python (`None` disables there): in TS, "disable" is `false`, and "use the default" is simply leaving it out. | - |
 | <a id="api-property-middleware-1"></a> `middleware?` | readonly `AgentMiddleware`\<`any`, `any`, `any`, readonly (`ClientTool` \| `ServerTool`)[], readonly () => `StreamTransformer`\<`any`\>[]\>[] | Additional middleware, appended after the default durable middleware. | [`CreateAgentEngineDeepAgentOptions`](#api-createagentenginedeepagentoptions).[`middleware`](#api-property-middleware) |
 | <a id="api-property-skills-1"></a> `skills?` | `string`[] | Parent directories for deepagents' one-level skill discovery. | [`CreateAgentEngineDeepAgentOptions`](#api-createagentenginedeepagentoptions).[`skills`](#api-property-skills) |
@@ -1495,6 +1496,7 @@ Options accepted by [App.entrypoint](#api-entrypoint).
 | <a id="api-property-cancelledturnreadbudgetms"></a> `cancelledTurnReadBudgetMs?` | `number` | Cancelled-turn lookup budget in ms. Defaults to CANCELLED_TURN_READ_BUDGET_MS. |
 | <a id="api-property-client"></a> `client` | `MongoClient` | - |
 | <a id="api-property-dbname"></a> `dbName` | `string` | - |
+| <a id="api-property-deltarebuildbudgetms"></a> `deltaRebuildBudgetMs?` | `number` | Delta-channel rebuild budget in ms. Defaults to DELTA_REBUILD_BUDGET_MS. |
 | <a id="api-property-saver"></a> `saver` | `MongoDBSaver` | - |
 | <a id="api-property-sessionreadbudgetms"></a> `sessionReadBudgetMs?` | `number` | Whole session-messages read budget in ms. Defaults to SESSION_READ_BUDGET_MS. |
 | <a id="api-property-workspaceid"></a> `workspaceId?` | `string` | - |
@@ -1621,7 +1623,7 @@ function createAgentEngineDeepAgent(
 ): any;
 ```
 
-Create a deep-agent graph pre-configured for Atlas Agent Engine AER. Resolves relative
+Create a deep-agent graph pre-configured for the Atlas Agent Engine agent sandbox. Resolves relative
 skill paths, validates the subagent tree, then delegates to deepagents'
 `createDeepAgent`.
 
@@ -1659,6 +1661,30 @@ next checkpoint. Undefined everywhere else.
 #### Returns
 
 `AbortSignal` \| `undefined`
+
+***
+
+<a id="api-inagentsandbox"></a>
+
+### inAgentSandbox()
+
+```ts
+function inAgentSandbox(): boolean;
+```
+
+Whether this process runs in the agent sandbox.
+
+Model calls made through the SDK run in the tool sandbox, so an agent can
+give the provider key to the tool sandbox only. Code that builds an LLM
+client runs in both sandboxes; it can use this to skip its missing-key check
+here and keep that check everywhere else.
+
+Returns false when RUNNER_MODE is unset or unknown, as in a plain local run
+outside the runtime, so a missing key still fails there.
+
+#### Returns
+
+`boolean`
 
 ***
 

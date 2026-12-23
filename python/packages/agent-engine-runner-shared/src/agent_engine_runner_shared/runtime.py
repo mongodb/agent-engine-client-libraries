@@ -79,52 +79,6 @@ def _resolve_listen_host() -> str:
     return os.environ.get("APP_HOST") or "0.0.0.0"
 
 
-def _maybe_start_debugger() -> None:
-    """Local-Kind-only debug hook.
-
-    Called from ``register_and_run`` — the one place every framework
-    adapter's ``App.run()`` (LangGraph, ADK, ...) funnels through before
-    ``asyncio.run(self._run_async(...))`` binds the real listener — so a
-    single hook here covers every current and future SDK adapter without
-    needing a change in each one.
-
-    A no-op unless ``MDBAE_LOCAL_MODE=true``, which agentic-operator only sets
-    on a container when its local-only ``DebugModeEnabled`` flag is on (see
-    ``containerPodTemplate`` in the operator). The ``MDBAE`` prefix is chosen
-    to be uncommon: it is not a reserved namespace, but no customer is likely
-    to pick an env var of that name, so the stamp will not clash with tenant
-    config. ``debugpy`` is a dev dependency, not bundled in production images,
-    so importing it here is deliberately deferred until the env var confirms
-    it's actually needed.
-
-    Deliberately non-blocking: this calls ``debugpy.listen()`` only, not
-    ``wait_for_client()``. The server starts and serves traffic normally
-    whether or not anything ever attaches — the Java/JDWP ``suspend=n``
-    model, not debugpy's often-demoed "pause until a client connects"
-    pattern. A blocking variant was considered and rejected: on a server
-    process, the only consequence of blocking at startup is that every
-    workspace with ``MDBAE_LOCAL_MODE=true`` hangs indefinitely until someone
-    attaches, which makes a cluster-wide debug-mode flag unsafe by
-    construction. With the non-blocking model, ``MDBAE_LOCAL_MODE=true`` costs
-    nothing on a pod nobody is actively debugging.
-    """
-    if not get_env_bool("MDBAE_LOCAL_MODE"):
-        return
-
-    import debugpy
-
-    port = get_env_int("MDBAE_LOCAL_PORT", 5678)
-    # Loopback only: the debugger is reached via `kubectl port-forward`, which
-    # connects inside the pod's network namespace and so still reaches
-    # 127.0.0.1, while a loopback bind keeps the port off the pod network.
-    debugpy.listen(("127.0.0.1", port))
-    logger.info(
-        "debugpy listening on port %d (non-blocking -- the server starts normally; "
-        "attach at any time to set breakpoints)",
-        port,
-    )
-
-
 class TenantRuntime:
     """
     Tenant Runtime SDK.
@@ -348,7 +302,7 @@ class TenantRuntime:
     async def build_graph(self, agent_input: Any = None, ctx: Any = None) -> Any:
         """Build the graph for this invocation before ``get_agent``.
 
-        The AER awaits this so a per-execution agent's builder -- which may do
+        The agent sandbox awaits this so a per-execution agent's builder -- which may do
         its own async I/O -- runs off the build path. Returns ``None`` when the
         registered App declares no per-execution build (every global agent),
         which tells the caller to use the cached build path unchanged. A
@@ -365,7 +319,7 @@ class TenantRuntime:
         """Whether the registered App builds its graph per invocation.
 
         True only for an App that opted into ``load_strategy="per-execution"``.
-        The Tool Pod reads this to decide whether a failed context-free
+        The tool sandbox reads this to decide whether a failed context-free
         discovery build should keep the registrations the builder made before
         it raised, rather than discarding them.
         """
@@ -890,8 +844,9 @@ class TenantRuntime:
         self,
         memory_type: str,
         content: str,
-        tags: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
         contextual_metadata: Optional[Dict[str, Any]] = None,
+        tags: Optional[Dict[str, Any]] = None,
     ) -> "CustomMemorySaveResult":
         """Save a memory of a declared custom type.
 
@@ -901,20 +856,26 @@ class TenantRuntime:
         return self._require_memory_engine().create_custom(
             memory_type=memory_type,
             content=content,
-            tags=tags,
+            metadata=metadata,
             contextual_metadata=contextual_metadata,
+            tags=tags,
         )
 
     def retrieve_custom(
         self,
         memory_type: str,
         query: str,
-        tags: Optional[Dict[str, Any]] = None,
+        metadata_filter: Optional[Dict[str, Any]] = None,
         top_k: int = 10,
+        tags: Optional[Dict[str, Any]] = None,
     ) -> "CustomMemoryRetrieveResult":
         """Retrieve memories of a declared custom type by semantic query."""
         return self._require_memory_engine().retrieve_custom(
-            memory_type=memory_type, query=query, tags=tags, top_k=top_k
+            memory_type=memory_type,
+            query=query,
+            metadata_filter=metadata_filter,
+            top_k=top_k,
+            tags=tags,
         )
 
     def get_semantic(
@@ -1536,7 +1497,7 @@ class TenantRuntime:
         """Get an AgentToAgent client for calling other agents.
 
         Lazily creates the client using the OE HTTP URL and A2A token
-        from the current execution context. Returns None when not in AER mode
+        from the current execution context. Returns None when not in agent sandbox mode
         or when the OE did not provide an A2A token.
 
         The client is cached per OE URL — if the URL changes between requests
@@ -1585,7 +1546,7 @@ class TenantRuntime:
     ) -> None:
         """Register a raw tool function and its metadata.
 
-        This stores the function for Tool Pod execution and the metadata
+        This stores the function for tool sandbox execution and the metadata
         for routing decisions. It does NOT create any framework-specific
         tool objects — that is the responsibility of the framework SDK.
 
@@ -1617,17 +1578,17 @@ class TenantRuntime:
     def register_query_plugin(self, plugin: Any) -> None:
         """Register the framework adapter's :class:`AERQueryPlugin`.
 
-        Must be called before the AER server starts — i.e. during framework
+        Must be called before the agent sandbox server starts — i.e. during framework
         ``App`` initialization, before :meth:`register_and_run`, while
         ``mode == RuntimeMode.AER``. Calling more than once replaces the
-        previous registration. When no plugin is registered, the AER's
+        previous registration. When no plugin is registered, the agent sandbox's
         ``/query/sessions*`` routes return 501.
         """
         self._query_plugin = plugin
 
     def get_query_plugin(self) -> Optional[Any]:
         """Return the registered :class:`AERQueryPlugin`, or ``None`` if
-        none has been registered. Used by the AER routes to decide whether
+        none has been registered. Used by the agent sandbox routes to decide whether
         to delegate (plugin present) or surface 501 (plugin absent)."""
         return self._query_plugin
 
@@ -1662,7 +1623,7 @@ class TenantRuntime:
         Register the graph builder and start the runtime.
 
         Behavior depends on RUNNER_MODE:
-        - aer: Stores graph builder, starts AER server
+        - aer: Stores graph builder, starts the agent sandbox server
         - tool: Starts Tool server (no graph needed)
 
         Args:
@@ -1676,8 +1637,6 @@ class TenantRuntime:
         if graph_builder:
             self._graph_builder = graph_builder
             logger.info("Graph builder registered")
-
-        _maybe_start_debugger()
 
         # Run the server
         asyncio.run(self._run_async(**self._normalize_run_kwargs(kwargs)))

@@ -201,19 +201,17 @@ export function loadMcpLock(agentYamlPath: string | null): McpLock | null {
 }
 
 /**
- * Build the tool bindings for every configured server, in config order.
+ * Throw `McpLockError` unless `lock` agrees with `agent.yaml`.
  *
- * A server with no `url` requires its lock entry and takes the lock's url. A
- * server with a `url` uses its lock entry only when the entry's url equals it,
- * and lists the server through `discover` when no entry is recorded.
+ * Every server with no `url` needs a lock entry; every lock entry needs a
+ * configured server, the same `url` when one is configured, and exactly the
+ * server's `allowed_tools` when those are set. Runtimes run it before binding
+ * tools and the Tool Pod at startup, so both refuse the same lock.
  */
-export async function reconcileMcpTools(
+export function checkMcpLock(
   config: RuntimeMCPConfig,
   lock: McpLock | null,
-  discover: (
-    config: RuntimeMCPConfig,
-  ) => Promise<MCPToolBinding[]> = discoverMcpTools,
-): Promise<MCPToolBinding[]> {
+): void {
   const servers = Object.entries(config.servers);
   const brokerBound = servers
     .filter(([, server]) => server.url === null)
@@ -264,6 +262,25 @@ export async function reconcileMcpTools(
       );
     }
   }
+}
+
+/**
+ * Build the tool bindings for every configured server, in config order.
+ *
+ * A server with no `url` requires its lock entry and takes the lock's url. A
+ * server with a `url` uses its lock entry only when the entry's url equals it,
+ * and lists the server through `discover` when no entry is recorded.
+ */
+export async function reconcileMcpTools(
+  config: RuntimeMCPConfig,
+  lock: McpLock | null,
+  discover: (
+    config: RuntimeMCPConfig,
+  ) => Promise<MCPToolBinding[]> = discoverMcpTools,
+): Promise<MCPToolBinding[]> {
+  checkMcpLock(config, lock);
+  const servers = Object.entries(config.servers);
+  const locked: ReadonlyMap<string, McpLockServer> = lock?.servers ?? new Map();
 
   const unlocked = servers.filter(
     ([name, server]) => server.url !== null && !locked.has(name),

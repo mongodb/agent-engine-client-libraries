@@ -159,6 +159,23 @@ def get_runtime_mode() -> RuntimeMode:
         ) from None
 
 
+def in_agent_sandbox() -> bool:
+    """Return whether this process runs in the agent sandbox.
+
+    Model calls made through the SDK run in the tool sandbox, so an agent can
+    give the provider key to the tool sandbox only. Code that builds an LLM
+    client runs in both sandboxes; it can use this to skip its missing-key
+    check here and keep that check everywhere else.
+
+    Returns False when RUNNER_MODE is unset or unknown, as in a plain local run
+    outside the runtime, so a missing key still fails there.
+    """
+    try:
+        return get_runtime_mode() is RuntimeMode.AER
+    except ValueError:
+        return False
+
+
 def get_env(name: str, default: str = "") -> str:
     """Get environment variable with default."""
     return os.environ.get(name, default)
@@ -250,14 +267,6 @@ _PLATFORM_ENV_VARS: frozenset[str] = frozenset(
         # maasmetrics/config.go) that tracing/setup.py also reads for the
         # agentic_platform.environment resource attribute.  # open-source-refs:ignore — trace attribute keys are a stored trace-store contract; renaming is tracked separately
         "AGENT_ENGINE_ENVIRONMENT",
-        # Platform LLM provider credentials. Read by the standalone memory
-        # server for extraction-pipeline provider detection, but potentially
-        # present in any runtime container.
-        # Debug-mode state: set by the operator's debug mode (and
-        # optionally by tenants in dev up .env files); platform plumbing, not
-        # something tenant-code interpolation should see or substitute.
-        "MDBAE_LOCAL_MODE",
-        "MDBAE_LOCAL_PORT",
         # Platform LLM provider credentials. Read by the standalone memory
         # server for extraction-pipeline provider detection, but potentially
         # present in any runtime container.

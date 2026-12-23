@@ -22,7 +22,7 @@ creates an OE-owned branch directly from fenced scratch. Both are used by:
 1. In-app `graph.updateState` (wrapped when the `LangGraphBaseAgent` is
    constructed — LangGraph.js has no synchronous update surface, so only the
    async method is wrapped)
-2. The `LangGraphForkPlugin` AER write plugin (HTTP registration is a
+2. The `LangGraphForkPlugin` agent sandbox write plugin (HTTP registration is a
    follow-up)
 
 Empty-thread native `updateState` remains ordinary checkpoint initialization.

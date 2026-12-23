@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `inAgentSandbox()`: whether the process runs in the agent sandbox. An LLM
+  builder can use it to skip its missing-key check there, since model calls run
+  in the tool sandbox. It is false when `RUNNER_MODE` is unset.
 - `isPlatformIntakeURL(url)`: whether an OTLP endpoint is the platform's intake,
   decided by comparing its host to the platform-stamped `OE_URL` host.
 - `encodeToolFailure` and `decodeToolFailure`: a framework adapter can keep a

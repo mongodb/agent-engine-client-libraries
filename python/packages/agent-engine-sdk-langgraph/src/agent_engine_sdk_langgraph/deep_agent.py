@@ -129,7 +129,7 @@ def create_agent_engine_deep_agent(
     skills: list[str] | None = None,
     skills_base_dir: SkillsBaseDir | None = None,
 ) -> CompiledStateGraph:
-    """Create a deep agent graph pre-configured for Atlas Agent Engine AER.
+    """Create a deep agent graph pre-configured for the Atlas Agent Engine agent sandbox.
 
     Resolves relative skill paths, validates the subagent tree, then delegates
     to ``deepagents.create_deep_agent``.

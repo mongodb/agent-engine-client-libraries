@@ -9,7 +9,7 @@ import re
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +18,9 @@ from agent_engine_runner_shared.agent_config import (
     RuntimeMCPConfig,
     RuntimeMCPServerConfig,
 )
+
+if TYPE_CHECKING:
+    from agent_engine_runner_shared.mcp_lock import McpLock
 
 _UNSAFE_TOOL_NAME_CHARS_RE = re.compile(r"[^a-zA-Z0-9_]")
 _MAX_LIST_TOOL_PAGES = 100
@@ -311,13 +314,20 @@ def resolve_configured_mcp_tool_binding(
     sdk_tool_name: str,
     mcp_server_name: str,
     mcp_tool_name: str,
+    *,
+    lock: McpLock | None = None,
 ) -> MCPToolBinding | None:
     """Map an SDK-visible tool name back to configured MCP call metadata.
 
-    AER discovers remote MCP schemas at startup and exposes server-prefixed
-    names such as ``github__search_issues`` to the LLM. Tool Pods skip
+    The agent sandbox discovers remote MCP schemas at startup and exposes server-prefixed
+    names such as ``github__search_issues`` to the LLM. Tool sandboxes skip
     ``tools/list`` startup discovery, so call-time execution resolves that SDK
-    name against ``agent.yaml`` and calls the original MCP tool name.
+    name against ``agent.yaml`` and ``lock`` (the Tool Pod's
+    ``mcp-tools.lock.json``) and calls the original MCP tool name.
+
+    Returns ``None`` for a server ``agent.yaml`` does not configure. Raises
+    ``MCPConfigError`` when the tool is outside ``allowed_tools`` (when set) or
+    outside the server's recorded tools (when the lock has an entry for it).
     """
 
     server_config = config.servers.get(mcp_server_name)
@@ -334,6 +344,13 @@ def resolve_configured_mcp_tool_binding(
     if server_config.allowed_tools is not None and mcp_tool_name not in server_config.allowed_tools:
         raise MCPConfigError(
             f"mcp server {mcp_server_name!r} tool {mcp_tool_name!r} is not in allowed_tools"
+        )
+
+    entry = lock.servers.get(mcp_server_name) if lock is not None else None
+    if entry is not None and mcp_tool_name not in {tool.name for tool in entry.tools}:
+        raise MCPConfigError(
+            f"mcp server {mcp_server_name!r} tool {mcp_tool_name!r} is not among the tools "
+            "recorded in mcp-tools.lock.json"
         )
 
     return MCPToolBinding(

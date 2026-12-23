@@ -308,9 +308,9 @@ This keeps the base prompt lean (metadata is roughly 50 tokens per skill) while 
 
 ### Bundled skill files and sandboxing
 
-The ToolPod's writable filesystem and shell handlers still use `WORKSPACE_DIR`, which defaults to `/tmp/agent-workspace`. Keep that as scratch space.
+The tool sandbox's writable filesystem and shell handlers still use `WORKSPACE_DIR`, which defaults to `/tmp/agent-workspace`. Keep that as scratch space.
 
-Bundled skills are treated as read-only resources instead. The ToolPod derives the default skills root from `AGENTIC_AGENT_CONFIG_PATH` or `AGENTIC_AGENT_WORKDIR`: if the runtime config is `/app/agent.yaml`, the skills root is `/app/skills`; if the runtime config is `/app/agents/reviewer/agent.yaml`, the skills root is `/app/agents/reviewer/skills`. `AGENTIC_SKILLS_DIR` overrides that root and must be relative to the agent source root. Read-only filesystem tools can load files under that root without setting `WORKSPACE_DIR` to the skills directory. Write, edit, and shell operations still stay in the writable workspace. The skills root is resolved at Tool Pod startup, not at SDK import time, so a normal static SDK import works — no import-order workaround is needed.
+Bundled skills are treated as read-only resources instead. The tool sandbox derives the default skills root from `AGENTIC_AGENT_CONFIG_PATH` or `AGENTIC_AGENT_WORKDIR`: if the runtime config is `/app/agent.yaml`, the skills root is `/app/skills`; if the runtime config is `/app/agents/reviewer/agent.yaml`, the skills root is `/app/agents/reviewer/skills`. `AGENTIC_SKILLS_DIR` overrides that root and must be relative to the agent source root. Read-only filesystem tools can load files under that root without setting `WORKSPACE_DIR` to the skills directory. Write, edit, and shell operations still stay in the writable workspace. The skills root is resolved at tool sandbox startup, not at SDK import time, so a normal static SDK import works — no import-order workaround is needed.
 
 ### Subagent non-inheritance
 
@@ -392,8 +392,8 @@ For the `Memory` facade (methods, return types, identity rules), see
 
 | Environment variable | Default | Description |
 |---|---|---|
-| `MDB_AGENTIC_STORE_DB` | `mdb_store` | Base name for the per-project MongoDB store used for LangGraph checkpoints (AER mode only). Project scoping/discovery still applies unless overridden below. |
-| `CHECKPOINT_DB_NAME` | _(unset)_ | Exact MongoDBSaver database name when set. Skips project scoping and discovery. Opt-in for dual-runtime shared checkpoint DBs (set on the agent AER pod env / SecretRefs). |
+| `MDB_AGENTIC_STORE_DB` | `mdb_store` | Base name for the per-project MongoDB store used for LangGraph checkpoints (agent sandbox only). Project scoping/discovery still applies unless overridden below. |
+| `CHECKPOINT_DB_NAME` | _(unset)_ | Exact MongoDBSaver database name when set. Skips project scoping and discovery. Opt-in for dual-runtime shared checkpoint DBs (set on the agent sandbox env / SecretRefs). |
 | `CHECKPOINTER_SERVER_SELECTION_TIMEOUT` | `5.0` | Seconds for MongoDB checkpointer server selection before checkpoint IO fails. |
 | `CHECKPOINTER_CONNECT_TIMEOUT` | `5.0` | Seconds for MongoDB checkpointer connection establishment. |
 | `CHECKPOINTER_SOCKET_TIMEOUT` | `15.0` | Seconds for MongoDB checkpointer socket reads/writes. |

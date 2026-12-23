@@ -69,7 +69,7 @@ policy denial, a cancelled or user-stopped call, or a platform failure such as
 the Orchestration Engine not acknowledging a tool's result. A platform failure
 is never reported to the model as a failed tool, because the tool may already
 have run. Nothing is committed in these cases. One exception remains: when the
-Orchestration Engine cannot reach a remote tool's Tool Pod, it records the
+Orchestration Engine cannot reach the tool sandbox for a remote tool, it records the
 failure as the tool's own, so the model is told the tool failed.
 When the model calls several tools at once, they run concurrently. Each call
 keeps the Orchestration Engine activity of its call id, and their results reach
@@ -107,7 +107,7 @@ mcp:
 belongs in the workspace's secrets, or in `.env` for local development.
 
 A call to one of these tools is an Orchestration Engine tool activity like any
-other and runs in the Tool Pod, which holds the server's credentials and
+other and runs in the tool sandbox, which holds the server's credentials and
 network access. `allowed_tools` limits which of the server's tools the agent
 gets. A failed call or an MCP error result is reported to the model like any
 failed tool. A structured result holding an integer at or beyond 2**53, which
@@ -117,16 +117,16 @@ such a value as a string.
 A server that cannot be reached when the agent starts stops it from starting;
 `timeout_seconds` bounds each request of that discovery, as it bounds a call.
 
-Only the agent runtime lists the server's tools, when it starts; the Tool Pod
-finds the server for a call from `agent.yaml` when the call arrives. The Tool
-Pod also runs the entrypoint, to register the agent's models, and there
+Only the agent runtime lists the server's tools, when it starts; the tool sandbox
+finds the server for a call from `agent.yaml` when the call arrives. The tool
+sandbox also runs the entrypoint, to register the agent's models, and there
 `app.tools()` returns the registered functions only. Pass MCP tools to an
 agent without looking them up by name, for example
 `[tool for tool in app.tools() if tool.name.startswith("atlas__")]`, so the
 entrypoint builds in both.
 
 The SDK's own `Agent.mcp_servers` is refused: the SDK would call the server
-from the agent's process, outside the Tool Pod. `needs_approval` on an MCP
+from the agent's process, outside the tool sandbox. `needs_approval` on an MCP
 tool is not supported yet.
 
 ## Handoffs
@@ -401,14 +401,14 @@ cannot branch its own conversation; the platform's branch API does.
 
 Every model call the native `Runner` makes becomes an Orchestration Engine
 LLM activity. The agent's model answers from the recorded activity, and the
-model itself runs in the Tool Pod. A replacement attempt replays the recorded
+model itself runs in the tool sandbox. A replacement attempt replays the recorded
 response and gives the `Runner` identical output items.
 
 Only per-call settings the platform carries cross that boundary: `max_tokens`,
 `top_p`, `frequency_penalty`, `presence_penalty`, `timeout`,
 `parallel_tool_calls`, `reasoning.effort`, `verbosity`, and a named
 `tool_choice`. Provider settings such as `temperature` belong to the model you
-register, and the Tool Pod applies them. A registered model cannot carry a
+register, and the tool sandbox applies them. A registered model cannot carry a
 `tool_choice` or `timeout` (set them on the agent), or `extra_body` / `extra_args` fields that make the provider
 continue a stored conversation (`previous_response_id`, `conversation`,
 `conversation_id`, `prompt`) or that override what the adapter builds for
@@ -433,13 +433,13 @@ reasoning model can refuse function tools unless the effort is `none`. The
 provider's refusal fails the model call.
 
 A durable run does not carry a model's hidden reasoning from one model call to
-the next. The provider's encrypted reasoning items are dropped in the Tool Pod
+the next. The provider's encrypted reasoning items are dropped in the tool sandbox
 and never stored, so each call, including each step of a tool loop, reasons
 from the durable conversation alone. If an agent needs a plan that persists
 across calls, it should record the plan explicitly, for example in its own
 messages or in Memory, rather than rely on the model's hidden reasoning.
 
-The Tool Pod retries transient provider failures before any output streams.
+The tool sandbox retries transient provider failures before any output streams.
 The SDK's own `ModelSettings.retry` is rejected: on the agent it would make
 the `Runner` issue extra model activities, and on a registered model it would
 have no effect. A model stream that ends without a completed response fails

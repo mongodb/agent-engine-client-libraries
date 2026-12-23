@@ -207,6 +207,7 @@ class TestAdvertiseCapabilities:
             "owner_callback_fallback": True,
             "durable_ack": True,
             "stream_journal": True,
+            "execution_token": True,
         }
 
         # The agent config object itself is untouched by the injection.

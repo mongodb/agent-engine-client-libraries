@@ -169,6 +169,50 @@ class TestSecureWrappedLLMBindTools:
         assert isinstance(function, dict)
         assert function["name"] == "Brief"
 
+    def test_bind_tools_serializes_decorated_deferred_tool_with_name_and_parameters(
+        self,
+    ) -> None:
+        """A ``@tool`` carries a Pydantic args schema, not a dict. Its serialized
+        form must keep ``name`` and nest the args schema under ``parameters``;
+        the flattened form made the gateway reject ``tools.0.custom.name``."""
+        from langchain_core.tools import tool
+
+        from agent_engine_runner_shared.secure_llm_proxy import SecureLLMProxy
+        from agent_engine_sdk_langgraph.secure_llm import SecureWrappedLLM
+
+        @tool(extras={"defer_loading": True})
+        def lookup_capital(country: str) -> str:
+            """Look up the capital city of a country in the claims registry."""
+            return country
+
+        mock_inner_llm = MagicMock()
+        mock_inner_llm.model = "gpt-4o"
+        wrapped = SecureWrappedLLM(
+            llm=mock_inner_llm,
+            get_wrapper=MagicMock(return_value=None),
+            llm_id="primary",
+        )
+        result = wrapped.bind_tools([lookup_capital])
+        proxy = SecureLLMProxy(
+            oe_url="http://localhost:8080",
+            execution_id="exec-123",
+            bound_tools=list(result._bound_tools),
+        )
+
+        (schema,) = proxy._serialize_bound_tools() or []
+
+        assert schema.to_langchain_dict() == {
+            "name": "lookup_capital",
+            "description": "Look up the capital city of a country in the claims registry.",
+            "parameters": {
+                "properties": {"country": {"title": "Country", "type": "string"}},
+                "required": ["country"],
+                "title": "lookup_capital",
+                "type": "object",
+            },
+            "defer_loading": True,
+        }
+
     def test_bind_tools_preserves_basetool_and_dict_unchanged(self) -> None:
         """Tools the proxy already handles natively (LangChain BaseTools and
         plain dicts) must pass through bind_tools unchanged, so existing

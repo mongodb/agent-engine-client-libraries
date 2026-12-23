@@ -6,6 +6,7 @@ every tool call fail with ``Unknown tool: filesystem_*``.
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from agent_engine_runner_shared.context import (
     get_current_session_id,
     record_current_memory_metadata,
 )
+from agent_engine_runner_shared.mcp_lock import McpLockError
 from agent_engine_runner_shared.mcp_tools import MCPToolResult
 from agent_engine_runner_shared.models import ToolPodExecuteRequest
 from agent_engine_runner_shared.server.tool import ToolServer
@@ -99,6 +101,57 @@ def _make_runtime(
         _tool_definitions={},
         _graph_builder=None,
         agent_config=agent_config,
+    )
+
+
+_LOCKED_URL = "https://mcp.linear.example.com/mcp"
+
+
+def _locked_runtime(
+    tmp_path: Path,
+    servers: Dict[str, Any],
+    locked_tools: Dict[str, list[str]] | None = None,
+) -> SimpleNamespace:
+    """A Tool Pod runtime whose agent.yaml sits beside an mcp-tools.lock.json.
+
+    ``locked_tools`` maps each locked server to its recorded tool names; with
+    ``None`` no lock file is written.
+    """
+    agent_yaml = tmp_path / "agent.yaml"
+    agent_yaml.write_text("name: locked-agent\n", encoding="utf-8")
+    if locked_tools is not None:
+        lock = {
+            "version": 1,
+            "servers": [
+                {
+                    "name": name,
+                    "url": _LOCKED_URL,
+                    "resource": _LOCKED_URL,
+                    "tools": [
+                        {"name": tool, "description": "", "input_schema": {"type": "object"}}
+                        for tool in tools
+                    ],
+                }
+                for name, tools in locked_tools.items()
+            ],
+        }
+        (tmp_path / "mcp-tools.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    runtime = _make_runtime(
+        deep_agent_enabled=False,
+        mcp_config=RuntimeMCPConfig.model_validate({"servers": servers}),
+    )
+    runtime.agent_config.path = agent_yaml
+    return runtime
+
+
+def _linear_request(tool: str, **overrides: Any) -> ToolPodExecuteRequest:
+    return ToolPodExecuteRequest(
+        execution_id="exec-1",
+        tool_name=f"linear__{tool}",
+        arguments={},
+        session_id="session-1",
+        metadata={"mcp_server": "linear", "mcp_tool": tool},
+        **overrides,
     )
 
 
@@ -1323,6 +1376,94 @@ class TestToolServerMCPExecution:
 
         assert response.status == "success"
         assert response.result == MCPToolResult(content=[{"type": "text", "text": "ok"}])
+
+    @pytest.mark.parametrize(
+        ("servers", "locked_tools"),
+        [
+            (
+                {
+                    "linear": {
+                        "url": _LOCKED_URL,
+                        "auth": {"type": "bearer_env", "token_env": "LINEAR_TOKEN"},
+                    }
+                },
+                {"linear": ["list"]},
+            ),
+            ({"linear": {"url": _LOCKED_URL}}, None),
+        ],
+        ids=["recorded-tool-of-a-locked-server", "url-server-without-a-lock"],
+    )
+    @pytest.mark.asyncio
+    async def test_calls_a_tool_the_lock_records_or_a_server_without_a_lock(
+        self, monkeypatch, tmp_path, servers, locked_tools
+    ):
+        server = ToolServer(_locked_runtime(tmp_path, servers, locked_tools))
+        await server.on_startup()
+        called: list[str] = []
+
+        async def fake_call_mcp_tool(binding, _arguments):
+            called.append(binding.tool_name)
+            return MCPToolResult(content=[{"type": "text", "text": "ok"}])
+
+        monkeypatch.setattr(
+            "agent_engine_runner_shared.mcp_tools._call_mcp_tool", fake_call_mcp_tool
+        )
+
+        response = await server._handle_execute(_linear_request("list"))
+
+        assert response.status == "success"
+        assert called == ["list"]
+
+    @pytest.mark.parametrize(
+        ("servers", "locked_tools", "tool", "refusal"),
+        [
+            ({"linear": {}}, {"linear": ["list"]}, "delete", "recorded in mcp-tools.lock.json"),
+            (
+                {"linear": {"url": _LOCKED_URL, "allowed_tools": []}},
+                None,
+                "list",
+                "is not in allowed_tools",
+            ),
+            (
+                {
+                    "linear": {
+                        "url": _LOCKED_URL,
+                        "auth": {"type": "bearer_env", "token_env": "LINEAR_TOKEN"},
+                    }
+                },
+                {"linear": ["list"]},
+                "delete",
+                "recorded in mcp-tools.lock.json",
+            ),
+        ],
+        ids=["oauth-app-unrecorded-tool", "empty-allowed-tools", "bearer-env-unrecorded-tool"],
+    )
+    @pytest.mark.asyncio
+    async def test_refuses_a_tool_outside_the_recorded_catalog_or_allowed_tools(
+        self, monkeypatch, tmp_path, servers, locked_tools, tool, refusal
+    ):
+        server = ToolServer(_locked_runtime(tmp_path, servers, locked_tools))
+        await server.on_startup()
+
+        async def fake_call_mcp_tool(_binding, _arguments):
+            raise AssertionError("a refused tool reached the MCP server")
+
+        monkeypatch.setattr(
+            "agent_engine_runner_shared.mcp_tools._call_mcp_tool", fake_call_mcp_tool
+        )
+
+        response = await server._handle_execute(_linear_request(tool))
+
+        assert response.status == "error"
+        assert f"tool {tool!r} is not" in (response.error or "")
+        assert refusal in (response.error or "")
+
+    @pytest.mark.asyncio
+    async def test_startup_fails_when_an_oauth_app_server_has_no_lock_entry(self, tmp_path):
+        server = ToolServer(_locked_runtime(tmp_path, {"linear": {}}))
+
+        with pytest.raises(McpLockError, match="linear"):
+            await server.on_startup()
 
 
 class TestBuildUvicornLogConfig:

@@ -20,6 +20,7 @@
  * runtimes carry `REQUIRE_PROJECT_SCOPED_DB` and reject a missing `APP_ID`.
  */
 
+import type { RunnableConfig } from "@langchain/core/runnables";
 import type { Collection, Document, MongoClient } from "mongodb";
 import type { MongoDBSaver } from "@langchain/langgraph-checkpoint-mongodb";
 import {
@@ -32,6 +33,10 @@ import {
 } from "@mongodb-js/agent-engine-sdk";
 import { getLogger } from "@mongodb-js/agent-engine-runner-shared";
 import { cancelledOpenerIdsFromMetadata } from "./cancelled_turn.js";
+import {
+  loadDeltaMessages,
+  type DeltaMessagesSaver,
+} from "./delta_messages.js";
 import {
   sessionIdFromThreadId,
   threadIdsForQuery,
@@ -69,6 +74,11 @@ const AGGREGATION_TIMEOUT_MS = 15_000;
 const SESSION_READ_BUDGET_MS = 8_000;
 const CANCELLED_TURN_READ_BUDGET_MS = 3_000;
 
+// The delta-channel rebuild walks the checkpoint chain one getTuple at a time,
+// so it gets its own budget instead of sharing what the checkpoint listing left
+// over. The OE's 10s proxy bound still applies; past it the OE reports the error.
+const DELTA_REBUILD_BUDGET_MS = 8_000;
+
 // Cap on the cancelled turns the lookup resolves. Markers are one per cancelled
 // turn, so this bounds cancelled turns, not checkpoints.
 const MAX_CANCELLED_TURNS_PER_SESSION = 1000;
@@ -99,6 +109,13 @@ const MESSAGE_OUTCOME_CANCELLED = "cancelled";
 /** Minimal structural view of a CheckpointTuple from `MongoDBSaver.list()`. */
 interface CheckpointTupleLike {
   checkpoint?: unknown;
+  config?: { configurable?: { checkpoint_ns?: string } };
+}
+
+/** Subgraph checkpoints carry a non-empty namespace; the session's own do not. */
+function isRootCheckpoint(tuple: CheckpointTupleLike): boolean {
+  const namespace = tuple.config?.configurable?.checkpoint_ns;
+  return namespace === undefined || namespace === "";
 }
 
 export interface LangGraphQueryPluginParams {
@@ -111,6 +128,8 @@ export interface LangGraphQueryPluginParams {
   sessionReadBudgetMs?: number;
   /** Cancelled-turn lookup budget in ms. Defaults to CANCELLED_TURN_READ_BUDGET_MS. */
   cancelledTurnReadBudgetMs?: number;
+  /** Delta-channel rebuild budget in ms. Defaults to DELTA_REBUILD_BUDGET_MS. */
+  deltaRebuildBudgetMs?: number;
 }
 
 /** AERQueryPlugin backed by LangGraph's MongoDBSaver. */
@@ -124,6 +143,7 @@ export class LangGraphQueryPlugin {
     | undefined;
   private readonly sessionReadBudgetMs: number;
   private readonly cancelledTurnReadBudgetMs: number;
+  private readonly deltaRebuildBudgetMs: number;
 
   constructor(params: LangGraphQueryPluginParams) {
     this.saver = params.saver;
@@ -140,6 +160,8 @@ export class LangGraphQueryPlugin {
       params.sessionReadBudgetMs ?? SESSION_READ_BUDGET_MS;
     this.cancelledTurnReadBudgetMs =
       params.cancelledTurnReadBudgetMs ?? CANCELLED_TURN_READ_BUDGET_MS;
+    this.deltaRebuildBudgetMs =
+      params.deltaRebuildBudgetMs ?? DELTA_REBUILD_BUDGET_MS;
   }
 
   /**
@@ -331,6 +353,30 @@ export class LangGraphQueryPlugin {
       threadIds,
       deadline,
     );
+
+    // Delta-channel agents (deep agents) keep no list in most checkpoints, so
+    // the newest root checkpoint has none; replay it from the checkpoint chain.
+    // A cancelled-turn marker stores a plain list at the tip, so a delta session
+    // is also recognized by any root checkpoint that versions `messages` without
+    // holding a list.
+    const newestRoot = checkpointsNewestFirst.find(isRootCheckpoint);
+    if (
+      newestRoot !== undefined &&
+      hasMessagesChannelVersion(newestRoot) &&
+      checkpointsNewestFirst.some(isDeltaBackedMessagesCheckpoint)
+    ) {
+      // A timeout propagates: reporting a delta-backed session as empty would
+      // look like a ready, empty history.
+      return withDeadline(
+        loadDeltaMessages(
+          this.saver as unknown as DeltaMessagesSaver,
+          (newestRoot as { config: RunnableConfig }).config,
+          MAX_CHECKPOINTS_PER_SESSION,
+        ),
+        this.deltaRebuildBudgetMs,
+        "delta message rebuild timed out",
+      );
+    }
 
     // The most recent checkpoint with a usable `messages` list is the
     // authoritative message list.
@@ -609,6 +655,8 @@ export class LangGraphQueryPlugin {
 // and easy to test in isolation.
 // ----------------------------------------------------------------------
 
+class SessionReadTimeoutError extends Error {}
+
 /**
  * Reject with `message` if `work` has not settled within `timeoutMs`.
  *
@@ -623,7 +671,10 @@ async function withDeadline<T>(
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    timer = setTimeout(
+      () => reject(new SessionReadTimeoutError(message)),
+      timeoutMs,
+    );
   });
   try {
     return await Promise.race([work, deadline]);
@@ -731,6 +782,34 @@ function toSerdeData(value: unknown): Uint8Array | string | null {
     ).value("utf8");
   }
   return null;
+}
+
+/**
+ * True when the checkpoint records a version for the `messages` channel. A
+ * delta channel between snapshots has a version but no stored value; a thread
+ * with no messages channel has neither, so it skips the chain walk.
+ */
+function isDeltaBackedMessagesCheckpoint(
+  checkpointTuple: CheckpointTupleLike,
+): boolean {
+  return (
+    isRootCheckpoint(checkpointTuple) &&
+    hasMessagesChannelVersion(checkpointTuple) &&
+    extractMessages(checkpointTuple) === null
+  );
+}
+
+function hasMessagesChannelVersion(
+  checkpointTuple: CheckpointTupleLike,
+): boolean {
+  const versions = (checkpointTuple.checkpoint as Record<string, unknown>)?.[
+    "channel_versions"
+  ];
+  return (
+    versions !== null &&
+    typeof versions === "object" &&
+    (versions as Record<string, unknown>)["messages"] !== undefined
+  );
 }
 
 /**

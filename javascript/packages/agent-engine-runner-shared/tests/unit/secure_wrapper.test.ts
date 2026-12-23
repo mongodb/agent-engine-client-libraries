@@ -1242,6 +1242,35 @@ describe("SecureToolWrapper.executeTool", () => {
     expect(body.custom_headers).toEqual(headers);
   });
 
+  test("sends caller headers to OE without a2a- entries in any letter case", async () => {
+    // The OE forwards custom_headers to the tool pod, so the A2A credential
+    // and routing headers must not leave the runner.
+    const fetchSpy = vi.fn().mockResolvedValue(
+      jsonResponse({
+        proceed: true,
+        status: "success",
+        result: { ok: true },
+        latest_step_number: 1,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const callerHeaders = {
+      authorization: "Bearer request-token",
+      "x-tenant-id": "tenant-42",
+    };
+    const wrapper = new SecureToolWrapper("http://localhost:8080", "exec-123", {
+      ...callerHeaders,
+      "a2a-token": "invoke-jwt",
+      "a2a-root-session": "session-1",
+      "A2A-Root-Execution": "exec-0",
+    });
+    await wrapper.executeTool("demo_tool", { value: 1 });
+
+    const body = JSON.parse(fetchSpy.mock.calls[0]?.[1].body as string);
+    expect(body.custom_headers).toEqual(callerHeaders);
+  });
+
   test("a terminal execution rejection is not a policy denial", async () => {
     vi.stubGlobal(
       "fetch",

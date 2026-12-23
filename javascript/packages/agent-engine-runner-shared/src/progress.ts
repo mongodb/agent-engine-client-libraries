@@ -1,9 +1,9 @@
 /**
  * emit / emitStep — send a mid-execution chunk from within a tool function.
  *
- * Tool functions running inside a Tool Pod call these to stream events to the
+ * Tool functions running inside a tool sandbox call these to stream events to the
  * client while the tool is still executing. Both executionId and oeUrl are
- * injected into the execution context by the Tool Pod server before the tool
+ * injected into the execution context by the tool sandbox server before the tool
  * runs (see `server/tool.ts`).
  *
  * The call is best-effort: network errors are logged and swallowed so a failed

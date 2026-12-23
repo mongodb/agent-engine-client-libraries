@@ -1672,12 +1672,19 @@ class TestSecureToolWrapper:
         sent_json = mock_client.post.call_args.kwargs["json"]
         assert sent_json["tool_call_id"] == "call_abc123"
 
-    def test_request_oe_approval_sets_custom_headers_on_request(self) -> None:
-        """Caller headers reach the AER-to-OE request body without durable storage."""
+    def test_request_oe_approval_sends_caller_headers_without_a2a_entries(self) -> None:
+        """Caller headers reach the OE, which forwards them to the tool pod, so
+        the A2A credential and routing headers are dropped in any letter case."""
         from agent_engine_runner_shared.models import ToolExecuteResponse
         from agent_engine_runner_shared.secure_wrapper import request_oe_approval
 
-        headers = {"authorization": "Bearer request-token", "x-tenant-id": "tenant-42"}
+        caller_headers = {"authorization": "Bearer request-token", "x-tenant-id": "tenant-42"}
+        headers = {
+            **caller_headers,
+            "a2a-token": "invoke-jwt",
+            "a2a-root-session": "session-1",
+            "A2A-Root-Execution": "exec-0",
+        }
         with patch(
             "agent_engine_runner_shared.secure_wrapper.get_shared_client"
         ) as mock_client_cls:
@@ -1696,7 +1703,7 @@ class TestSecureToolWrapper:
             )
 
         sent_json = mock_client.post.call_args.kwargs["json"]
-        assert sent_json["custom_headers"] == headers
+        assert sent_json["custom_headers"] == caller_headers
 
     def test_request_oe_approval_populates_trace_context_from_active_span(self) -> None:
         """trace_id/span_id on the wire mirror the active OTel span."""

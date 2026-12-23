@@ -736,6 +736,32 @@ describe("LLMToolSchema", () => {
     expect(dict["name"]).toBe("get_weather");
     expect(dict["type"]).toBe("function");
   });
+
+  it("keeps defer_loading on the wire shape sent to the Tool Pod", () => {
+    const tool = LLMToolSchemaValidator.parse({
+      name: "lookup",
+      parameters: { type: "object" },
+      defer_loading: true,
+    });
+    expect(tool.toLangchainDict()["defer_loading"]).toBe(true);
+  });
+
+  it("keeps the canonical shape without an input_schema mirror", () => {
+    const parameters = { type: "object", properties: {} };
+    const tool = LLMToolSchemaValidator.parse({
+      name: "lookup",
+      description: "Look up.",
+      parameters,
+      defer_loading: true,
+    });
+
+    expect(tool.toLangchainDict()).toEqual({
+      name: "lookup",
+      description: "Look up.",
+      parameters,
+      defer_loading: true,
+    });
+  });
 });
 
 describe("LLMInvocationOptions", () => {

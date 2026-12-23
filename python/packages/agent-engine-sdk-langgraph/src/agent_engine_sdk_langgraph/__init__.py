@@ -13,7 +13,7 @@ Import them directly when needed::
 Or, for the common case, use ``App.deep_agent()`` which lazy-imports both.
 """
 
-from agent_engine_runner_shared import SessionFinishStatus
+from agent_engine_runner_shared import SessionFinishStatus, in_agent_sandbox
 from agent_engine_sdk_memory import Memory
 
 from .agent import LangGraphBaseAgent
@@ -37,4 +37,5 @@ __all__ = [
     "RawStreamItem",
     "SessionFinishStatus",
     "UnsupportedDurableGraphError",
+    "in_agent_sandbox",
 ]

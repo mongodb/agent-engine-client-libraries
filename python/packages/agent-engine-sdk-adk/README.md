@@ -4,7 +4,7 @@
 
 Google ADK 2 adapter for the MongoDB Atlas Agent Engine SDK.
 
-The adapter is durable-only in AER mode. Set `features.durable_workflow: true`
+The adapter is durable-only in the agent sandbox. Set `features.durable_workflow: true`
 in `agent.yaml`. Omitted or `false` does not fall back to a native ADK session;
 the first invoke fails. The Orchestration Engine owns the cross-turn state and
 supplies it to each attempt; the adapter does not maintain a separate ADK
@@ -53,7 +53,7 @@ attempt 3: replay step 1 → replay frontier 2 → COMPLETED → commit step 2 �
 | [`adk_workarounds/`](src/agent_engine_sdk_adk/adk_workarounds/) | Temporary patches for ADK resume bugs, one module per bug; see [ADK compatibility](#adk-compatibility) |
 | [`suspend.py`](src/agent_engine_sdk_adk/suspend.py) | Map native waits to one ordered frontier and build the response batch |
 | [`workflow.py`](src/agent_engine_sdk_adk/workflow.py) `resolve_wait_frontier` | Finalize all waits atomically and match OE outcomes by durable position |
-| [`runtime.py`](src/agent_engine_sdk_adk/runtime.py) | `@app.tool` registers; `app.tools()` applies the Atlas Agent Engine secure wrapper; Tool Pod `request_confirmation` is blocked |
+| [`runtime.py`](src/agent_engine_sdk_adk/runtime.py) | `@app.tool` registers; `app.tools()` applies the Atlas Agent Engine secure wrapper; tool sandbox `request_confirmation` is blocked |
 | [`secure_llm.py`](src/agent_engine_sdk_adk/secure_llm.py) / `@app.tool` | Prefix LLM and tools are Atlas Agent Engine activities, so continue does not re-run those side effects |
 
 The adapter accepts either an ADK `BaseAgent` or an ADK 2 `Workflow`. ADK does
@@ -70,14 +70,14 @@ owns transient provider retries within a single LLM activity.
 ## Remote MCP tools
 
 Remote MCP servers declared under `mcp:` in `agent.yaml` are discovered at
-startup in AER mode and exposed through `app.tools()` as ready-made ADK tools:
+startup in the agent sandbox and exposed through `app.tools()` as ready-made ADK tools:
 the model sees each server's tool name (`<server>__<tool>`), description, and
 input schema, and every call routes through the Atlas Agent Engine secure
-wrapper to the Tool Pod, which performs the `tools/call` request against the
+wrapper to the tool sandbox, which performs the `tools/call` request against the
 server. Because they carry the server's raw JSON schema, these tools are ADK
 `BaseTool` instances rather than plain callables, so they are not wrapped with
 `FunctionTool(..., require_confirmation=True)`; MCP calls are governed by OE
-policy and guardrails instead of native ADK confirmation. Tool Pods do not
+policy and guardrails instead of native ADK confirmation. Tool sandboxes do not
 discover MCP tools; they resolve each call from `agent.yaml` at execution time.
 
 Discovery happens during `App` construction: each configured server receives

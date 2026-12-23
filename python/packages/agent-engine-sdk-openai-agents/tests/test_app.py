@@ -8,7 +8,8 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import Enum
 from types import SimpleNamespace
@@ -101,6 +102,7 @@ from agent_engine_sdk_openai_agents import (
 from agent_engine_sdk_openai_agents import agent as agent_module
 from agent_engine_sdk_openai_agents import approvals as approvals_module
 from agent_engine_sdk_openai_agents import tools as tools_module
+from agent_engine_sdk_openai_agents.agent_tools import scoped_agent_tool
 from agent_engine_sdk_openai_agents.llm_adapter import RegisteredModel
 from agent_engine_sdk_openai_agents.review import REVIEW_TOOL_NAME
 from agent_engine_sdk_openai_agents.secure_model import (
@@ -2531,6 +2533,37 @@ def _as_tool_with(**attributes: Any) -> Callable[[Agent[Any]], Any]:
     return build
 
 
+@asynccontextmanager
+async def _user_gate() -> AsyncIterator[None]:
+    yield
+
+
+def _as_tool_wrapped_by_the_user(agent: Agent[Any]) -> Any:
+    """An agent tool whose implementation runs inside the application's own
+    context-manager decorator, which copies the implementation's name."""
+    tool = _as_tool()(agent)
+    invoker = tool.on_invoke_tool
+    invoker._invoke_tool_impl = _user_gate()(invoker._invoke_tool_impl)
+    return tool
+
+
+def test_agent_tool_under_an_sdk_decorator_is_accepted() -> None:
+    """The shape openai-agents 0.27.0 gives ``as_tool``, built by hand so the
+    check does not depend on which release is installed."""
+
+    @asynccontextmanager
+    async def sdk_gate() -> AsyncIterator[None]:
+        yield
+
+    sdk_gate.__wrapped__.__module__ = "agents.run_internal.guardrails"  # type: ignore[attr-defined]
+    agent = Agent(name="specialist")
+    tool = _as_tool()(agent)
+    invoker = tool.on_invoke_tool
+    invoker._invoke_tool_impl = sdk_gate()(invoker._invoke_tool_impl)
+
+    assert scoped_agent_tool(tool) is agent
+
+
 def _allow(_data: Any) -> ToolGuardrailFunctionOutput:
     return ToolGuardrailFunctionOutput.allow()
 
@@ -2564,6 +2597,7 @@ async def _always(*_args: Any) -> bool:
         ),
         (_as_tool_with(timeout_seconds=1), "a native timeout"),
         (_flagged_function_tool, r"built with Agent\.as_tool"),
+        (_as_tool_wrapped_by_the_user, r"built with Agent\.as_tool"),
         # An agent that can reach itself through its own agent tool.
         (
             lambda agent: (

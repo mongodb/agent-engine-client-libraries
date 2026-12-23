@@ -1,8 +1,8 @@
 """LangChain tool wrappers for Agent-to-Agent (A2A) operations.
 
-These tools execute in the AER process (not via the tool pod) because
+These tools execute in the agent sandbox process (not via the tool sandbox) because
 A2A requires the execution context's OE URL and A2A JWT, which are
-only available in the AER during an active /execute request.
+only available in the agent sandbox during an active /execute request.
 """
 
 from __future__ import annotations

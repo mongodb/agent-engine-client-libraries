@@ -1,5 +1,5 @@
 /**
- * Syntax-only client-side checks for custom-type names and tag payloads.
+ * Syntax-only client-side checks for custom-type names and metadata payloads.
  *
  * Mirrors the shape rules of the memory-server's tag canonicalization with
  * byte-identical messages, so a fail-fast client error reads the same as a
@@ -70,11 +70,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function checkPath(path: string): void {
   const segments = path.split(".");
   if (segments.some((segment) => segment === "")) {
-    throw new MemoryClientError(`tag '${path}' must have a non-empty path`);
+    throw new MemoryClientError(
+      `metadata key '${path}' must have a non-empty path`,
+    );
   }
   if (segments.length > MAX_TAG_KEY_DEPTH) {
     throw new MemoryClientError(
-      `tag '${path}': nesting is at most one level deep`,
+      `metadata key '${path}': nesting is at most one level deep`,
     );
   }
 }
@@ -83,18 +85,20 @@ function checkScalar(path: string, value: unknown): void {
   if (typeof value === "string") {
     if (value.trim() === "") {
       throw new MemoryClientError(
-        `tag '${path}' must have a non-empty string value`,
+        `metadata key '${path}' must have a non-empty string value`,
       );
     }
   } else if (typeof value === "number") {
     // JSON.stringify turns NaN and Infinity into null, which would store a
     // value the server never agreed to. Reject before that silent rewrite.
     if (!Number.isFinite(value)) {
-      throw new MemoryClientError(`tag '${path}' must be a finite number`);
+      throw new MemoryClientError(
+        `metadata key '${path}' must be a finite number`,
+      );
     }
   } else if (typeof value !== "boolean") {
     throw new MemoryClientError(
-      `tag '${path}' must be a non-empty string, number, or boolean`,
+      `metadata key '${path}' must be a non-empty string, number, or boolean`,
     );
   }
 }
@@ -113,18 +117,18 @@ function* flatten(tags: Record<string, unknown>): Generator<[string, unknown]> {
     }
     if (key.includes(".")) {
       throw new MemoryClientError(
-        `tag '${key}': nesting is at most one level deep`,
+        `metadata key '${key}': nesting is at most one level deep`,
       );
     }
     if (Object.keys(value).length === 0) {
       throw new MemoryClientError(
-        `tag group '${key}' must contain at least one key`,
+        `metadata key group '${key}' must contain at least one key`,
       );
     }
     for (const [subkey, subvalue] of Object.entries(value)) {
       if (subkey.includes(".") || isPlainObject(subvalue)) {
         throw new MemoryClientError(
-          `tag '${key}': nesting is at most one level deep`,
+          `metadata key '${key}': nesting is at most one level deep`,
         );
       }
       yield [`${key}.${subkey}`, subvalue];
@@ -137,4 +141,26 @@ export function validateTagSyntax(tags: Record<string, unknown>): void {
     checkPath(path);
     checkScalar(path, value);
   }
+}
+
+// A retrieve filter names each declared key by its full path, as the filters
+// of the built-in memory types do.
+const FILTER_PATH_PREFIX = "metadata.";
+
+/** Validate a retrieve filter whose keys are full `metadata.<key>` paths. */
+export function validateMetadataFilterSyntax(
+  metadataFilter: Record<string, unknown>,
+): void {
+  // No prototype: a key such as metadata.__proto__ must become an own key, so
+  // that the checks below see it.
+  const declared = Object.create(null) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(metadataFilter)) {
+    if (!key.startsWith(FILTER_PATH_PREFIX)) {
+      throw new MemoryClientError(
+        `metadata_filter key '${key}' must be written as metadata.<key>`,
+      );
+    }
+    declared[key.slice(FILTER_PATH_PREFIX.length)] = value;
+  }
+  validateTagSyntax(declared);
 }

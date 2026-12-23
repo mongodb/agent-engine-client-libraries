@@ -59,7 +59,7 @@ class BundledTool:
 
     @property
     def registration_metadata(self) -> dict[str, Any]:
-        """Return detached AER/Tool Pod policy, with delegated binding outside the schema."""
+        """Return detached agent/tool sandbox policy, with delegated binding outside the schema."""
         operation = self.operation
         auth = self.connector.definitions.auth
         provider = auth.provider if auth is not None else None

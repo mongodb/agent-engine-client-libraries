@@ -38,8 +38,8 @@ _logger = logging.getLogger(__name__)
 class SecureLlm(BaseLlm):
     """ADK BaseLlm that routes generate_content_async through SecureLLMProxy.
 
-    In AER mode, every LLM call is intercepted and sent to the Orchestration
-    Engine for approval, audit logging, and routing to the Tool Pod where the
+    In agent sandbox mode, every LLM call is intercepted and sent to the Orchestration
+    Engine for approval, audit logging, and routing to the tool sandbox where the
     actual LLM API call happens.
     """
 

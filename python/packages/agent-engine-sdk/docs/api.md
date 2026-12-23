@@ -18,6 +18,8 @@
   * [TextBlock](#agent_engine_sdk.models.TextBlock)
   * [ImageBlock](#agent_engine_sdk.models.ImageBlock)
   * [DocumentBlock](#agent_engine_sdk.models.DocumentBlock)
+  * [ToolAdditionBlock](#agent_engine_sdk.models.ToolAdditionBlock)
+  * [ToolRemovalBlock](#agent_engine_sdk.models.ToolRemovalBlock)
   * [LLMTokenUsage](#agent_engine_sdk.models.LLMTokenUsage)
     * [to\_langchain\_usage\_metadata](#agent_engine_sdk.models.LLMTokenUsage.to_langchain_usage_metadata)
   * [LLMToolCall](#agent_engine_sdk.models.LLMToolCall)
@@ -166,7 +168,7 @@ class BaseLLM(Protocol)
 
 Framework-neutral LLM protocol.
 
-Used at runtime by the ToolPod.
+Used at runtime by the tool sandbox.
 
 <a id="agent_engine_sdk.interfaces.BaseExecutionCallback"></a>
 
@@ -179,7 +181,7 @@ class BaseExecutionCallback(Protocol)
 
 Framework-neutral callback for observability during agent execution.
 
-Replaces LangChain's ``BaseCallbackHandler``. The AER injects an
+Replaces LangChain's ``BaseCallbackHandler``. The agent sandbox injects an
 implementation that forwards node events to the OE for logging.
 Framework adapters (e.g. sdk-langgraph) bridge from the framework's
 native callback system to this protocol.
@@ -268,6 +270,29 @@ class DocumentBlock(BaseModel)
 
 Document/file content block.
 
+<a id="agent_engine_sdk.models.ToolAdditionBlock"></a>
+
+## ToolAdditionBlock
+
+```python
+class ToolAdditionBlock(BaseModel)
+```
+
+Provider block that reveals a deferred tool mid conversation.
+
+Only ``type`` is typed. The rest of the provider's shape is carried verbatim so
+the block reaches the provider unchanged.
+
+<a id="agent_engine_sdk.models.ToolRemovalBlock"></a>
+
+## ToolRemovalBlock
+
+```python
+class ToolRemovalBlock(BaseModel)
+```
+
+Provider block that withdraws a tool revealed by a ``ToolAdditionBlock``.
+
 <a id="agent_engine_sdk.models.LLMTokenUsage"></a>
 
 ## LLMTokenUsage
@@ -330,7 +355,10 @@ Serializable bound-tool schema forwarded with an LLM call.
 def to_langchain_dict() -> dict[str, JsonValue]
 ```
 
-Return the schema in the shape LangChain bind_tools expects.
+Return the canonical ``{name, description, parameters, ...}`` schema.
+
+Provider-specific shapes are applied where the client is known, in the
+tool pod's ``provider_call.prepare_tools``; this dict is client-neutral.
 
 <a id="agent_engine_sdk.models.LLMInvocationOptions"></a>
 
@@ -548,7 +576,7 @@ class SessionSummary(BaseModel)
 
 Per-session summary sourced from framework-specific persistence.
 
-Returned by the AER's session-enrichment endpoint. The platform layer
+Returned by the agent sandbox's session-enrichment endpoint. The platform layer
 (OE) merges this with its own tenant fields (user_id, project_id,
 workspace_id, visibility) when assembling the public sessions list.
 
@@ -560,7 +588,7 @@ workspace_id, visibility) when assembling the public sessions list.
 class SessionsSummaryResponse(BaseModel)
 ```
 
-Response for the AER's session-summary enrichment endpoint.
+Response for the agent sandbox's session-summary enrichment endpoint.
 
 <a id="agent_engine_sdk.models.SessionMessage"></a>
 
@@ -583,7 +611,7 @@ A single message in a session's conversation history.
 class SessionMessagesResponse(BaseModel)
 ```
 
-Response for the AER's session-messages endpoint.
+Response for the agent sandbox's session-messages endpoint.
 
 <a id="agent_engine_sdk.models.SessionForkResponse"></a>
 

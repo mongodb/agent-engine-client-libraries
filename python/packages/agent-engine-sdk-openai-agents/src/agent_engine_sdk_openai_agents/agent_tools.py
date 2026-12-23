@@ -10,6 +10,7 @@ subagent stream.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 from collections.abc import Generator, Iterable
@@ -63,6 +64,11 @@ _UNSUPPORTED_OPTIONS = (
     "previous_response_id",
     "conversation_id",
 )
+
+
+# openai-agents 0.27.0 puts one decorator layer around the implementation; the
+# rest is headroom for releases that add more. A tool nested deeper is refused.
+_MAX_DECORATOR_LAYERS = 4
 
 
 def is_agent_tool(tool: object) -> bool:
@@ -119,24 +125,68 @@ def _captured_by_as_tool(invoker: object) -> dict[str, Any]:
     """What ``Agent.as_tool`` captured in the invoker it built, else nothing.
 
     The Runner calls the tool's invoker itself, so every layer must be the
-    SDK's own: its failure-handling invoker around exactly the implementation
-    ``as_tool`` defines. Anything else could run code this validation never saw.
+    SDK's own: its failure-handling invoker around the implementation
+    ``as_tool`` defines, plus, from 0.27.0, the SDK's context-manager decorators
+    between them. A wrapper written by the application copies the SDK's module
+    and qualified name, so those checks alone pass it; it is refused because
+    it is not an SDK decorator and its closure lacks the options read below.
+    Anything else could run code this validation never saw.
     """
     if type(invoker) is not getattr(
         sdk_tool, "_FailureHandlingFunctionToolInvoker", None
     ):
         return {}
-    implementation = getattr(invoker, "_invoke_tool_impl", None)
-    if not (
-        inspect.isfunction(implementation)
-        and implementation.__module__ == sdk_agent.__name__
-        and implementation.__qualname__ == "Agent.as_tool.<locals>._run_agent_impl"
-    ):
+    implementation = _sdk_run_agent_impl(
+        _unwrap_sdk_decorators(getattr(invoker, "_invoke_tool_impl", None))
+    )
+    if implementation is None:
+        return {}
         return {}
     captured = dict(inspect.getclosurevars(implementation).nonlocals)
     if "run_config" not in captured:
         captured.update(_run_config_behind_resolver(captured.get("resolve_run_config")))
     return captured
+
+
+def _unwrap_sdk_decorators(implementation: object) -> object:
+    """The ``as_tool`` implementation under context-manager decorators of the SDK.
+
+    From openai-agents 0.27.0 the implementation is decorated with an
+    ``asynccontextmanager`` used as a decorator. The wrapper copies the
+    implementation's name and module, so it looks like the implementation
+    itself. A layer is removed only when the SDK defined its context manager;
+    any other wrapper is returned as is and fails the caller's checks, because
+    its code is not code this validation has seen.
+    """
+    for _ in range(_MAX_DECORATOR_LAYERS):
+        if not inspect.isfunction(implementation):
+            break
+        # Recognized by what the wrapper is, not where its code was loaded
+        # from: a stdlib read from bytecode or a zip keeps another file name.
+        manager = inspect.getclosurevars(implementation).nonlocals.get("self")
+        if not isinstance(manager, contextlib._AsyncGeneratorContextManager):  # pyright: ignore[reportPrivateUsage]
+            break
+        defined_in = getattr(manager.func, "__module__", "")
+        inner = getattr(implementation, "__wrapped__", None)
+        if not (
+            isinstance(defined_in, str)
+            and (defined_in == "agents" or defined_in.startswith("agents."))
+            and inner is not None
+        ):
+            break
+        implementation = inner
+    return implementation
+
+
+def _sdk_run_agent_impl(candidate: object) -> Any | None:
+    """``candidate`` when it is the SDK's own ``as_tool`` implementation."""
+    if (
+        inspect.isfunction(candidate)
+        and candidate.__module__ == sdk_agent.__name__
+        and candidate.__qualname__ == "Agent.as_tool.<locals>._run_agent_impl"
+    ):
+        return candidate
+    return None
 
 
 def _run_config_behind_resolver(resolver: object) -> dict[str, Any]:

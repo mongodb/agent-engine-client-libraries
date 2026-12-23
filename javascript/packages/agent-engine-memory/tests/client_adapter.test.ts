@@ -388,11 +388,11 @@ describe("custom-type ops", () => {
     const r = await adapter.createCustom({
       memoryType: "tickets",
       content: "c",
-      tags: { open: true },
+      metadata: { open: true },
     });
     expect(calls[0].url).toBe("http://oe.test/api/v1/memory/types/tickets");
-    expect(calls[0].body).toEqual({ content: "c", tags: { open: true } });
-    expect(r.tags.open).toBe(true);
+    expect(calls[0].body).toEqual({ content: "c", metadata: { open: true } });
+    expect(r.metadata.open).toBe(true);
   });
 
   it("retrieveCustom maps a bare 404 to MemoryNotSupportedError", async () => {

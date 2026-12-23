@@ -8,7 +8,7 @@ server adapters used by the Python LangGraph and ADK SDKs.
 
 This package is an open-source runtime integration library. Running an agent
 through the managed service requires Atlas Agent Engine services such as the
-Orchestration Engine and the Agent Execution Runtime; those services are not
+Orchestration Engine and the agent sandbox; those services are not
 distributed with this package. Agent authors normally depend on a framework SDK
 (`agent-engine-sdk-langgraph` or `agent-engine-sdk-adk`), which installs this
 package.

@@ -31,6 +31,8 @@ from agent_engine_sdk import (
     Message,
     Role,
     TextBlock,
+    ToolAdditionBlock,
+    ToolRemovalBlock,
     collect_message_artifact_metadata,
 )
 from agent_engine_sdk.models import LLMResponse, LLMStreamChunk, LLMTokenUsage
@@ -135,6 +137,10 @@ def _convert_lc_content_to_platform(
                 else:
                     _logger.warning("Document block missing url; skipping")
                     continue
+            elif block_type == "tool_addition":
+                blocks.append(ToolAdditionBlock.model_validate(block))
+            elif block_type == "tool_removal":
+                blocks.append(ToolRemovalBlock.model_validate(block))
             else:
                 # Unknown type - log warning and serialize to text
                 _logger.warning(
@@ -269,6 +275,8 @@ def _convert_platform_content_to_lc(
             if block.filename:
                 lc_block["filename"] = block.filename
             lc_blocks.append(lc_block)
+        elif isinstance(block, (ToolAdditionBlock, ToolRemovalBlock)):
+            lc_blocks.append(block.model_dump())
 
     return lc_blocks if lc_blocks else ""
 

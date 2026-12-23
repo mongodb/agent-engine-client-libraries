@@ -49,6 +49,21 @@ export const DocumentBlockSchema = z.object({
 export type DocumentBlock = z.infer<typeof DocumentBlockSchema>;
 
 /**
+ * Provider block that reveals a deferred tool mid conversation. Only `type` is
+ * typed; the rest of the provider's shape passes through unchanged.
+ */
+export const ToolAdditionBlockSchema = z.looseObject({
+  type: z.literal("tool_addition").default("tool_addition"),
+});
+export type ToolAdditionBlock = z.infer<typeof ToolAdditionBlockSchema>;
+
+/** Provider block that withdraws a tool revealed by a `ToolAdditionBlock`. */
+export const ToolRemovalBlockSchema = z.looseObject({
+  type: z.literal("tool_removal").default("tool_removal"),
+});
+export type ToolRemovalBlock = z.infer<typeof ToolRemovalBlockSchema>;
+
+/**
  * Discriminated on `type` so a document block is never misparsed as an image
  * (a plain union would match `{ url }` against `ImageBlockSchema` first and
  * silently drop `filename`). Inputs must carry an explicit `type`.
@@ -57,6 +72,8 @@ export const AnyContentBlockSchema = z.discriminatedUnion("type", [
   TextBlockSchema,
   ImageBlockSchema,
   DocumentBlockSchema,
+  ToolAdditionBlockSchema,
+  ToolRemovalBlockSchema,
 ]);
 export type AnyContentBlock = z.infer<typeof AnyContentBlockSchema>;
 
@@ -260,6 +277,7 @@ export class LLMToolSchema {
   readonly type?: string;
   readonly strict?: boolean;
   readonly function?: JsonValue;
+  readonly defer_loading?: boolean;
 
   constructor(data: {
     name?: string;
@@ -268,6 +286,7 @@ export class LLMToolSchema {
     type?: string;
     strict?: boolean;
     function?: JsonValue;
+    defer_loading?: boolean;
   }) {
     this.name = data.name;
     this.description = data.description;
@@ -275,9 +294,15 @@ export class LLMToolSchema {
     this.type = data.type;
     this.strict = data.strict;
     this.function = data.function;
+    this.defer_loading = data.defer_loading;
   }
 
-  /** Returns the schema in the shape LangChain bind_tools expects. */
+  /**
+   * Returns the canonical `{name, description, parameters, ...}` schema.
+   *
+   * Provider-specific shapes are applied where the client is known, in the
+   * Tool Pod's `prepareTools`; this dict is client-neutral.
+   */
   toLangchainDict(): Record<string, JsonValue> {
     const result: Record<string, JsonValue> = {};
     if (this.name !== undefined) result["name"] = this.name;
@@ -287,6 +312,8 @@ export class LLMToolSchema {
     if (this.type !== undefined) result["type"] = this.type;
     if (this.strict !== undefined) result["strict"] = this.strict;
     if (this.function !== undefined) result["function"] = this.function;
+    if (this.defer_loading !== undefined)
+      result["defer_loading"] = this.defer_loading;
     return result;
   }
 }
@@ -300,6 +327,7 @@ export const LLMToolSchemaValidator = z
     type: z.string().optional(),
     strict: z.boolean().optional(),
     function: JsonValueSchema.optional(),
+    defer_loading: z.boolean().optional(),
   })
   .transform((data) => new LLMToolSchema(data));
 
@@ -729,7 +757,7 @@ export interface RequestContext {
    */
   previousExecutionCancelled?: boolean;
   /**
-   * Opaque framework-owned state passed through by the SDK and AER. Only the
+   * Opaque framework-owned state passed through by the SDK and the agent sandbox. Only the
    * selected framework adapter may interpret its keys and values.
    */
   metadata?: Record<string, JsonValue> | null;
@@ -746,7 +774,7 @@ export interface RequestContext {
 /**
  * Per-session summary sourced from framework-specific persistence.
  *
- * Returned by the AER's session-enrichment endpoint. The platform layer
+ * Returned by the agent sandbox's session-enrichment endpoint. The platform layer
  * (OE) merges this with its own tenant fields (user_id, project_id,
  * workspace_id, visibility) when assembling the public sessions list.
  *
@@ -772,7 +800,7 @@ export const SessionSummarySchema = z.object({
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
-/** Response for the AER's session-summary enrichment endpoint. */
+/** Response for the agent sandbox's session-summary enrichment endpoint. */
 export const SessionsSummaryResponseSchema = z.object({
   /**
    * One summary per requested session_id that has framework-side
@@ -839,7 +867,7 @@ export const SessionMessageSchema = z.object({
 });
 export type SessionMessage = z.infer<typeof SessionMessageSchema>;
 
-/** Response for the AER's session-messages endpoint. */
+/** Response for the agent sandbox's session-messages endpoint. */
 export const SessionMessagesResponseSchema = z.object({
   /**
    * Decoded conversation history in chronological order. Empty when the

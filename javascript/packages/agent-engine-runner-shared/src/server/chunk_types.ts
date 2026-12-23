@@ -1,5 +1,5 @@
 /**
- * Wire-protocol constants for AER → OE stream chunks.
+ * Wire-protocol constants for agent sandbox → OE stream chunks.
  *
  * Centralized so a typo in one site can't silently desync the consumer.
  * Values are stable strings forwarded verbatim through OE to the API gateway

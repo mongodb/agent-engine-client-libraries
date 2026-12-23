@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Re-export `in_agent_sandbox()` from `agent_engine_runner_shared`, so an LLM
+  builder can tell the agent sandbox from the tool sandbox.
+
 ### Deprecated
 - `App(database_name=...)` and `App(traces_collection_name=...)` are ignored.
   They only chose where the runner wrote traces to MongoDB, and the runner now
@@ -16,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DeprecationWarning`; they will be removed in a future release.
 
 ### Fixed
+- The session messages endpoint returns the full history of deep agent sessions. It
+  previously returned an empty list for agents that store `messages` as a delta channel.
 - Delegated OAuth tools on native checkpoint executions (durable workflow off,
   MongoDB checkpointer) continue after consent and return the real API result,
   for invoke and stream. Each completed call and its result are kept in a child

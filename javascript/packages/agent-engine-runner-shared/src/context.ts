@@ -20,6 +20,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { withoutA2AHeaders } from "./a2a_headers.js";
 import { redactText } from "./error_reporting.js";
 import {
   runWithLogCorrelation,
@@ -45,7 +46,7 @@ export interface ExecutionStore {
    * instead of re-paying the pre-attempt timeout on every emit. A nested
    * object for the same reason as `sessionFinish`: the reference survives
    * store spreads (e.g. {@link runWithSuspendRequestContext}), a reassigned
-   * field would not. Mirrors the AER stream path's `onOwnerFailure` discard.
+   * field would not. Mirrors the agent sandbox stream path's `onOwnerFailure` discard.
    */
   ownerUrlFailure: { failed: boolean };
   requestId: string | null;
@@ -64,12 +65,12 @@ export interface ExecutionStore {
    * Execution-wide abort signal (fires when the OE drains the execution).
    * Combined into in-flight OE/LLM fetches via {@link withExecutionSignal} so a
    * drain cancels active network I/O instead of leaving it to run. Null outside
-   * an AER execution (e.g. a single Tool Pod call).
+   * an agent sandbox execution (e.g. a single tool sandbox call).
    */
   signal: AbortSignal | null;
   /**
    * Holder for a pending session-finish request. A nested object
-   * rather than a bare boolean: the AER reads it from the frame that started
+   * rather than a bare boolean: the agent sandbox reads it from the frame that started
    * the run, while agent code deep in the call chain mutates it in place —
    * the object reference is shared across that chain, a reassigned boolean
    * field on the store would not be.
@@ -85,7 +86,7 @@ export interface ExecutionStore {
   suspendRequest: { payload: Record<string, unknown> | null };
   /**
    * Request-scoped sink for in-process progress emits (`emit` / `emitStep`).
-   * The AER installs one for a journaled turn so a local tool's step is
+   * The agent sandbox installs one for a journaled turn so a local tool's step is
    * sequenced and recorded on the turn's journal like every other chunk. Null
    * everywhere else, where progress keeps its own best-effort transport.
    */
@@ -291,10 +292,7 @@ export function getCurrentPayload(): Record<string, unknown> | null {
  * call {@link getAllCustomHeaders} instead.
  */
 export function getCurrentCustomHeaders(): Record<string, string> {
-  const headers = current().customHeaders ?? {};
-  return Object.fromEntries(
-    Object.entries(headers).filter(([key]) => !key.startsWith("a2a-")),
-  );
+  return withoutA2AHeaders(current().customHeaders ?? {});
 }
 
 /** All custom headers including platform-internal `a2a-` entries. */
@@ -311,8 +309,8 @@ export function getCurrentExecutionMetadata(): Record<string, unknown> {
  * current execution's abort signal, if one is set. The returned signal aborts
  * when *either* fires, so an execution-wide timeout cancels the in-flight OE/LLM
  * fetch instead of leaving it to run until its own deadline. Returns
- * `callSignal` unchanged when there is no execution signal (e.g. a Tool Pod
- * call outside an AER execution). Mirrors the effect of Python's
+ * `callSignal` unchanged when there is no execution signal (e.g. a tool sandbox
+ * call outside an agent sandbox execution). Mirrors the effect of Python's
  * `asyncio.wait_for` cancelling in-flight I/O on timeout.
  */
 export function withExecutionSignal(callSignal: AbortSignal): AbortSignal {
@@ -388,7 +386,7 @@ export function recordCurrentMemoryMetadata(
  * Record that the agent considers this session finished. Reads directly off
  * `storage.getStore()` (not `current()`) so a call outside a run reports
  * "unavailable" without ever touching the frozen `EMPTY_STORE` fallback.
- * `wrapper` is null for Tool Pod contexts (see server/tool.ts) — only the AER
+ * `wrapper` is null for tool sandbox contexts (see server/tool.ts) — only the agent sandbox
  * holds the finish latch, so those contexts must also report "unavailable"
  * rather than a misleading success.
  */
@@ -415,7 +413,7 @@ export function requestSessionFinish(): SessionFinishStatus {
 /**
  * Close the current execution's session-finish latch.
  *
- * Called from the AER's `finally` once the execute frame ends (covers
+ * Called from the agent sandbox's `finally` once the execute frame ends (covers
  * success, error, policy-denied, and suspend paths alike). After this,
  * requestSessionFinish() reports "unavailable" instead of promising a
  * release nothing will act on — e.g. a setTimeout or floating promise
@@ -451,7 +449,7 @@ export function recordSuspendRequest(payload: Record<string, unknown>): void {
 
 /**
  * The suspend payload the current tool call requested via
- * `suspendPayloadToJson`, or null if it did not. The Tool Pod reads this after
+ * `suspendPayloadToJson`, or null if it did not. The tool sandbox reads this after
  * the tool returns to decide whether to report `status: "suspend"`.
  */
 export function getRequestedSuspend(): Record<string, unknown> | null {

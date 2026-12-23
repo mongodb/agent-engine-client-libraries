@@ -124,9 +124,10 @@ Typed errors let callers branch on failure mode: `MemoryAuthError` (401/403),
 `MemoryNotSupportedError` (capability gap), and `MemoryIdentityError` (a required
 identity field could not be resolved). `MemoryNotSupportedError` covers both
 client-side gaps and, on the custom-type routes, capability gaps only the
-platform can report: a bare 404/405 (platform too old to serve the route) or
-the gateway's structured 400 reporting custom memory types disabled on the
-deployment. A structured unknown-type 404 raises `MemoryBadRequestError`.
+platform can report: a bare 404/405 (platform too old to serve the route), the
+gateway's structured 400 reporting custom memory types disabled on the
+deployment, or a validation error that refuses the `metadata` or
+`metadata_filter` field (platform too old to accept it). A structured unknown-type 404 raises `MemoryBadRequestError`.
 Transport retries 502/503/504 up to three times.
 
 ## Development

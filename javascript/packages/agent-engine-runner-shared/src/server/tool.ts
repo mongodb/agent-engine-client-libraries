@@ -30,6 +30,7 @@ import {
   getNamedLlm,
   populateLlmRegistryFromEntrypoint,
 } from "../hooks.js";
+import { checkMcpLock, loadMcpLock, type McpLock } from "../mcp_lock.js";
 import {
   isConfiguredMcpSdkToolName,
   makeMcpSdkToolName,
@@ -76,6 +77,11 @@ import {
 } from "../span_names.js";
 import { SecureLLMProxy } from "../secure_llm_proxy.js";
 import { closeAllTLSAgents } from "../tls_client.js";
+import {
+  ExecutionCredential,
+  runWithExecutionCredential,
+  stripReservedCustomHeaders,
+} from "../execution_credential.js";
 import {
   executeErrorResponse,
   redactToolErrorText,
@@ -640,6 +646,8 @@ export class ToolServer extends BaseServer {
   // null initializer would make that failure indistinguishable from success.
   private llmRegistryLoadError: unknown = NO_RECORDED_LOAD_ERROR;
   private connectorRuntime: ConnectorToolRuntime | null = null;
+  // mcp-tools.lock.json, read once by onStartup(); null when there is none.
+  private mcpLock: McpLock | null = null;
 
   constructor(runtime: ITenantRuntime) {
     super(runtime);
@@ -682,6 +690,7 @@ export class ToolServer extends BaseServer {
 
   async onStartup(): Promise<void> {
     const agentConfig = this.runtime.getAgentConfig();
+    this.loadMcpLock();
 
     // `features.deep_agent` gates the built-in filesystem + shell handlers.
     // Tenants that don't opt in never get a file/shell attack surface
@@ -742,6 +751,22 @@ export class ToolServer extends BaseServer {
 
     // Populate the registry while the guest warms, before the first model request.
     await this.ensureLlmRegistryLoaded();
+  }
+
+  /**
+   * Read `mcp-tools.lock.json` beside agent.yaml and check it against agent.yaml.
+   *
+   * Every locked server's calls are limited to its recorded tools. A lock that
+   * disagrees with agent.yaml, or a missing entry for an OAuth app server,
+   * fails startup as it does in the runtime.
+   */
+  private loadMcpLock(): void {
+    const agentConfig = this.runtime.getAgentConfig();
+    const mcpConfig = agentConfig?.mcp;
+    if (Object.keys(mcpConfig?.servers ?? {}).length === 0) return;
+    const lock = loadMcpLock(agentConfig.path ?? null);
+    checkMcpLock(mcpConfig, lock);
+    this.mcpLock = lock;
   }
 
   /**
@@ -1055,6 +1080,29 @@ export class ToolServer extends BaseServer {
   ): Promise<ToolPodExecuteResponse> {
     const podName = os.hostname();
 
+    // Pin the callback base to the runner's own configured OE (deploy-time
+    // OE_URL) before it is the callback base or the owner-URL trust anchor.
+    // The request field is only honoured when no OE_URL is stamped (local
+    // dev / tests), so the owner URL is validated against a trusted anchor.
+    //
+    // The tool-scope credential arrives on the body. Drop it before logging
+    // or user code, and before custom headers enter the execution context:
+    // that map is readable by the tool. Bound for the call so the platform
+    // client presents it only to this engine.
+    const oeUrl = resolveOeUrl(request.oe_url ?? "");
+    const ownerUrl = resolveOwnerUrl(request.oe_owner_url, oeUrl);
+    const credential = ExecutionCredential.forOe(
+      request.execution_token,
+      oeUrl,
+      ownerUrl,
+    );
+    delete request.execution_token;
+    if (request.custom_headers) {
+      request.custom_headers = stripReservedCustomHeaders(
+        request.custom_headers,
+      );
+    }
+
     logToolRequest(
       request.tool_name ?? "(empty)",
       request.arguments,
@@ -1083,80 +1131,75 @@ export class ToolServer extends BaseServer {
     }
     const func = resolved.func;
 
-    // Pin the callback base to the runner's own configured OE (deploy-time
-    // OE_URL) before it is used as the callback base or the owner-URL trust
-    // anchor. The request field is only honoured when no OE_URL is stamped
-    // (local dev / tests). Resolving once here means the owner URL is validated
-    // against a trusted anchor, not the raw request value.
-    const oeUrl = resolveOeUrl(request.oe_url ?? "");
-
-    return this.withCredentialIsolation(() =>
-      runWithExecutionContext(
-        {
-          executionId: request.execution_id,
-          traceId: request.platform_trace_id,
-          wrapper: null,
-          oeUrl,
-          // Emit() from the tool prefers this owner replica, validated against
-          // the trusted resolved oeUrl above.
-          oeOwnerUrl: resolveOwnerUrl(request.oe_owner_url, oeUrl),
-          userId: request.user_id,
-          sessionId: request.session_id,
-          authorization: request.authorization,
-          customHeaders: request.custom_headers,
-          payload: request.payload,
-        },
-        async () => {
-          // Capture the tenant environment after credential isolation has
-          // applied this request's secrets. Concurrent calls must each use
-          // their own captured map, never the live process environment.
-          const connectorEnvironment = tenantEnvVars();
-          // Sync tools run on the event loop (no asyncio.to_thread equivalent
-          // in TS). This diverges from Python which off-loads sync functions to
-          // a thread pool.
-          try {
-            const maybePromise = runWithCustomerOrigin(() =>
-              withConnectorEnvironment(connectorEnvironment, () =>
-                func(request.arguments),
-              ),
-            );
-            const result =
-              maybePromise instanceof Promise
-                ? await maybePromise
-                : maybePromise;
-            const metadata = getCurrentExecutionMetadata();
-            // Author-intended suspend is signaled out of band via
-            // suspendPayloadToJson, never inferred from result content — so
-            // relayed untrusted data cannot forge a HITL suspend.
-            const suspendMarker = getRequestedSuspend();
-            if (suspendMarker !== null) {
+    return runWithExecutionCredential(credential, () =>
+      this.withCredentialIsolation(() =>
+        runWithExecutionContext(
+          {
+            executionId: request.execution_id,
+            traceId: request.platform_trace_id,
+            wrapper: null,
+            oeUrl,
+            // Emit() from the tool prefers this owner replica, validated
+            // against the trusted resolved oeUrl above.
+            oeOwnerUrl: ownerUrl,
+            userId: request.user_id,
+            sessionId: request.session_id,
+            authorization: request.authorization,
+            customHeaders: request.custom_headers,
+            payload: request.payload,
+          },
+          async () => {
+            // Capture the tenant environment after credential isolation has
+            // applied this request's secrets. Concurrent calls must each use
+            // their own captured map, never the live process environment.
+            const connectorEnvironment = tenantEnvVars();
+            // Sync tools run on the event loop (no asyncio.to_thread equivalent
+            // in TS). This diverges from Python which off-loads sync functions to
+            // a thread pool.
+            try {
+              const maybePromise = runWithCustomerOrigin(() =>
+                withConnectorEnvironment(connectorEnvironment, () =>
+                  func(request.arguments),
+                ),
+              );
+              const result =
+                maybePromise instanceof Promise
+                  ? await maybePromise
+                  : maybePromise;
+              const metadata = getCurrentExecutionMetadata();
+              // Author-intended suspend is signaled out of band via
+              // suspendPayloadToJson, never inferred from result content — so
+              // relayed untrusted data cannot forge a HITL suspend.
+              const suspendMarker = getRequestedSuspend();
+              if (suspendMarker !== null) {
+                return {
+                  status: "suspend",
+                  result: JSON.stringify(suspendMarker),
+                  pod_name: podName,
+                  kind: metadata["memory"] ? "memory" : undefined,
+                  metadata,
+                  oob_suspend_supported: true,
+                };
+              }
               return {
-                status: "suspend",
-                result: JSON.stringify(suspendMarker),
+                status: "success",
+                result,
                 pod_name: podName,
                 kind: metadata["memory"] ? "memory" : undefined,
                 metadata,
                 oob_suspend_supported: true,
               };
+            } catch (e) {
+              return executeErrorResponse(
+                e,
+                this.runtime.toolDefinitions[request.tool_name],
+                podName,
+                getCurrentExecutionMetadata(),
+                requestCredentialValues(),
+              );
             }
-            return {
-              status: "success",
-              result,
-              pod_name: podName,
-              kind: metadata["memory"] ? "memory" : undefined,
-              metadata,
-              oob_suspend_supported: true,
-            };
-          } catch (e) {
-            return executeErrorResponse(
-              e,
-              this.runtime.toolDefinitions[request.tool_name],
-              podName,
-              getCurrentExecutionMetadata(),
-              requestCredentialValues(),
-            );
-          }
-        },
+          },
+        ),
       ),
     );
   }
@@ -1164,11 +1207,12 @@ export class ToolServer extends BaseServer {
   /**
    * Resolve a tool name to a callable, falling back to a configured MCP tool.
    *
-   * Mirrors Python's `ToolServer._resolve_tool()`. AER discovers remote MCP
+   * Mirrors Python's `ToolServer._resolve_tool()`. The agent sandbox discovers remote MCP
    * schemas at startup and forwards `mcp_server`/`mcp_tool` call metadata
-   * when invoking a Tool-Pod-dispatched MCP tool; the direct registry lookup
+   * when invoking a tool-sandbox-dispatched MCP tool; the direct registry lookup
    * misses for those names because MCP tools aren't pre-registered on the
-   * Tool Pod side (it skips `tools/list` startup discovery).
+   * tool sandbox side (it skips `tools/list` startup discovery). The lock read
+   * at startup limits every locked server to its recorded tools.
    */
   private resolveTool(
     toolName: string,
@@ -1187,6 +1231,7 @@ export class ToolServer extends BaseServer {
           toolName,
           mcpServerName,
           mcpToolName,
+          this.mcpLock,
         );
         if (binding === null) {
           return { error: `Unknown tool: ${toolName}` };

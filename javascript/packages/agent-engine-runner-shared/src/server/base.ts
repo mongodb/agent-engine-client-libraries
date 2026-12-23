@@ -98,7 +98,7 @@ export interface GraphBuilderLike {
   ready?(): Promise<void>;
   /**
    * Build the agent graph before first use when explicitly requested. The
-   * TypeScript AER does not call this synchronous hook during standby warming
+   * TypeScript agent sandbox does not call this synchronous hook during standby warming
    * because doing so would block the Node event loop and server health.
    */
   warmUp?(): void;

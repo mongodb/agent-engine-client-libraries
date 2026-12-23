@@ -201,6 +201,25 @@ def test_create_maps_malformed_2xx_body_to_typed_error():
         adapter.create_semantic(label="l", text="t", user_id="u")
 
 
+def test_create_accepts_a_response_field_the_model_does_not_declare():
+    # The memory server adds response fields without changing its API contract,
+    # so a client built before a field existed must still read the response.
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            201,
+            json={
+                "id": "1",
+                "label": "l",
+                "has_embedding": False,
+                "added_after_this_client": {"nested": True},
+            },
+        )
+
+    result = _adapter(handler).create_semantic(label="l", text="t", user_id="u")
+    assert result.id == "1"
+    assert result.label == "l"
+
+
 def test_create_procedural_rejects_update_existing():
     # The HTTP create route has no update-existing semantics; the adapter must
     # surface a typed error rather than forward a flag the server ignores.

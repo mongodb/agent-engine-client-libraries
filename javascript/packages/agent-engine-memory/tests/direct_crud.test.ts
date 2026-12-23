@@ -11,6 +11,7 @@
  *   request is issued
  * - default createProcedural does NOT put updateExisting/update_existing on the wire
  * - malformed 2xx body -> MemoryServerError (parity with Python)
+ * - a 2xx body with an undeclared field still parses (parity with Python)
  *
  * Adaptation notes:
  * - Uses the adapter({fetchImpl}) helper (from client_adapter.test.ts) with a
@@ -242,6 +243,30 @@ describe("MemoryClientAdapter create semantics", () => {
       adapter(fetchImpl).createSemantic({ label: "l", text: "t", userId: "u" }),
     ).rejects.toBeInstanceOf(MemoryServerError);
     expect(requests).toHaveLength(1);
+  });
+
+  it("accepts a response field the schema does not declare", async () => {
+    // The memory server adds response fields without changing its API
+    // contract, so a client built before a field existed must still read the
+    // response.
+    const fetchImpl: FetchLike = async () =>
+      new Response(
+        JSON.stringify({
+          id: "1",
+          label: "l",
+          has_embedding: false,
+          acknowledged: true,
+          added_after_this_client: { nested: true },
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    const result = await adapter(fetchImpl).createSemantic({
+      label: "l",
+      text: "t",
+      userId: "u",
+    });
+    expect(result.id).toBe("1");
+    expect(result.label).toBe("l");
   });
 
   it("rejects createProcedural updateExisting before issuing any request", async () => {

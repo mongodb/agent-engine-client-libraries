@@ -70,25 +70,51 @@ export type CreateProceduralResult = z.infer<
 export const TagScalarSchema = z.union([z.string(), z.number(), z.boolean()]);
 export type TagScalar = z.infer<typeof TagScalarSchema>;
 
-export const CustomMemorySaveResultSchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  tags: z.record(z.string(), TagScalarSchema),
-  has_embedding: z.boolean(),
-});
+// A platform release that predates the metadata rename answers with `tags`
+// only, and callers written for it read `tags`, so each name fills the other.
+function mirrorMetadataAndTags(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return value;
+  }
+  const body = value as Record<string, unknown>;
+  if (body.metadata !== undefined && body.tags === undefined) {
+    return { ...body, tags: body.metadata };
+  }
+  if (body.tags !== undefined && body.metadata === undefined) {
+    return { ...body, metadata: body.tags };
+  }
+  return value;
+}
+
+export const CustomMemorySaveResultSchema = z.preprocess(
+  mirrorMetadataAndTags,
+  z.object({
+    id: z.string(),
+    type: z.string(),
+    metadata: z.record(z.string(), TagScalarSchema),
+    /** @deprecated Use `metadata`; it holds the same values. */
+    tags: z.record(z.string(), TagScalarSchema),
+    has_embedding: z.boolean(),
+  }),
+);
 export type CustomMemorySaveResult = z.infer<
   typeof CustomMemorySaveResultSchema
 >;
 
-export const RetrievedCustomMemorySchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  content: z.string(),
-  tags: z.record(z.string(), TagScalarSchema),
-  contextual_metadata: z.record(z.string(), z.unknown()).nullish(),
-  user_id: z.string().nullish(),
-  agent_id: z.string().nullish(),
-});
+export const RetrievedCustomMemorySchema = z.preprocess(
+  mirrorMetadataAndTags,
+  z.object({
+    id: z.string(),
+    type: z.string(),
+    content: z.string(),
+    metadata: z.record(z.string(), TagScalarSchema),
+    /** @deprecated Use `metadata`; it holds the same values. */
+    tags: z.record(z.string(), TagScalarSchema),
+    contextual_metadata: z.record(z.string(), z.unknown()).nullish(),
+    user_id: z.string().nullish(),
+    agent_id: z.string().nullish(),
+  }),
+);
 export type RetrievedCustomMemory = z.infer<typeof RetrievedCustomMemorySchema>;
 
 export const CustomMemoryRetrieveResultSchema = z.object({

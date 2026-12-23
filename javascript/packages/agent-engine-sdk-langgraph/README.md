@@ -58,9 +58,9 @@ A file **may only import from files on lower lines** in this tree. Imports going
 
 | Environment variable | Default | Description |
 | --- | --- |
-| `MONGODB_URI` | _(unset)_ | MongoDB connection source for the checkpointer and query plugin in AER mode. |
-| `MDB_AGENTIC_STORE_DB` | `mdb_store` | Base name for the per-project MongoDB store used for LangGraph checkpoints in AER mode. Project scoping and discovery still apply unless overridden below. |
-| `CHECKPOINT_DB_NAME` | _(unset)_ | Exact `MongoDBSaver` database name when set. Skips project scoping and discovery. Set it on the agent AER pod environment or a SecretRef to opt into a checkpoint database shared by dual-runtime agents. |
+| `MONGODB_URI` | _(unset)_ | MongoDB connection source for the checkpointer and query plugin in the agent sandbox. |
+| `MDB_AGENTIC_STORE_DB` | `mdb_store` | Base name for the per-project MongoDB store used for LangGraph checkpoints in the agent sandbox. Project scoping and discovery still apply unless overridden below. |
+| `CHECKPOINT_DB_NAME` | _(unset)_ | Exact `MongoDBSaver` database name when set. Skips project scoping and discovery. Set it on the agent sandbox environment or a SecretRef to opt into a checkpoint database shared by dual-runtime agents. |
 
 By default, the LangGraph checkpoint `thread_id` is `session_id:workspace_id`.
 Agents can register `app.resolveThreadId((ctx) => ...)`; its return value is
@@ -96,7 +96,7 @@ app.entrypoint(() => {
   return buildGraph().compile({ checkpointer });
 });
 
-// On the agent AER pod, set CHECKPOINT_DB_NAME to the exact shared database.
+// In the agent sandbox, set CHECKPOINT_DB_NAME to the exact shared database.
 ```
 
 ## Tool failures
@@ -105,7 +105,7 @@ A tool's own failure follows LangGraph.js: the stock `ToolNode` reports it to th
 
 The refused saves rely on the platform checkpointer from `app.checkpointer()`. A graph compiled with a saver of its own, such as a plain `MemorySaver`, still fails the turn, but that saver keeps the step, so the next turn can show the failure to the model. A streamed turn ends with the platform failure as its error, after the client has already received the tools step whose `ToolMessage` carries the failure text.
 
-One exception remains: when the Orchestration Engine cannot reach a remote tool's Tool Pod, it records the failure as the tool's own, so the model is told the tool failed.
+One exception remains: when the Orchestration Engine cannot reach the tool sandbox for a remote tool, it records the failure as the tool's own, so the model is told the tool failed.
 
 ## Differences from the Python SDK
 
@@ -123,7 +123,7 @@ its immediate child directories containing `SKILL.md`; discovery is not
 recursive. deepagents skips unreadable or unparsable frontmatter and skills
 missing `name` or `description`; it warns but may still load Agent Skills naming
 or directory-name violations. This SDK forwards declared paths without
-inspecting or filtering them. The skills root is resolved at Tool Pod
+inspecting or filtering them. The skills root is resolved at tool sandbox
 startup, not at SDK import time, so a normal static SDK import works — no
 import-order workaround is needed.
 

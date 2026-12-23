@@ -40,6 +40,27 @@ class TestAnthropicCache:
     def test_detects_anthropic_client(self):
         assert matches(self._anthropic()) is True
 
+    def test_detects_anthropic_client_on_bedrock(self):
+        """Claude on Bedrock must take the Anthropic request shape.
+
+        Needs ``langchain-aws[anthropic]``, which is deliberately not a dependency of this
+        package, so the default suite skips it. Run it on demand from
+        ``client-libraries/packages/python``::
+
+            uv run --package agent-engine-sdk-langgraph --with "langchain-aws[anthropic]" \\
+                pytest packages/agent-engine-sdk-langgraph/tests/test_anthropic_cache.py \\
+                -k bedrock
+        """
+        pytest.importorskip("anthropic")
+        langchain_aws = pytest.importorskip("langchain_aws")
+        bedrock = langchain_aws.ChatAnthropicBedrock(
+            model="anthropic.claude-sonnet-4-5-20250929-v1:0",
+            region_name="us-east-1",
+            aws_access_key_id="test-key",
+            aws_secret_access_key="test-secret",
+        )
+        assert matches(bedrock) is True
+
     def test_ignores_other_providers(self):
         assert matches(MagicMock()) is False
         assert matches(MagicMock()) is False

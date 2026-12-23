@@ -692,13 +692,17 @@ Beyond `record_turn` and `build_context`, the `Memory` object exposes:
   `save_semantic` / `get_semantic`, `save_episode` / `list_episodes`,
   `save_taxonomic` / `get_taxonomic_term` / `list_domains`, and
   `save_procedure` / `get_procedure`.
-- **Custom memory types** — `save(memory_type, content, tags=...)` and
-  `retrieve(memory_type, query, tags=..., top_k=...)` operate on types declared
-  in the project's memory configuration. Built-in type names are rejected — use
+- **Custom memory types** — `save(memory_type, content, metadata=...)` and
+  `retrieve(memory_type, query, metadata_filter=..., top_k=...)` operate on
+  types declared in the project's memory configuration. A filter key is a full
+  path, as for the built-in types: `{"metadata.tier": "gold"}`. The earlier
+  `tags` argument is deprecated; it still works, emits a
+  `DeprecationWarning`, and is sent to the platform unchanged. Built-in type names are rejected — use
   the dedicated methods above. These calls carry no identity fields; the
   platform stamps org, project, and user from the request. On a platform that
-  does not serve custom-type routes, or one where the feature is disabled, the
-  call raises [`MemoryNotSupportedError`](#errors).
+  does not serve custom-type routes, one where the feature is disabled, or one
+  that predates the `metadata` request fields, the call raises
+  [`MemoryNotSupportedError`](#errors).
 
 A short example using the bound `session` from above — write a fact, read it
 back by label, and search across types:
@@ -750,7 +754,7 @@ start writing memories:
 - **Metadata partition keys** — the declared filterable attributes. A key cannot
   be removed or have its type changed once declared.
 - **Custom memory type declarations** — once a type is accepted, its collection
-  and tag set cannot be edited or removed through the config API; declare a new
+  and metadata keys cannot be edited or removed through the config API; declare a new
   type name instead.
 - **Search indexes** — provisioned only when they do not already exist. Adding a
   partition key after the server has started does not rebuild the existing
@@ -878,9 +882,10 @@ usually raised before any network call:
   connection (see [Connecting](#connecting)). The message names the operation and the
   reason. For the custom-type methods (`save` / `retrieve`) it can also be
   raised after the HTTP call, when the response shows the platform lacks the
-  capability: a bare 404/405 (platform too old to serve the route) or the
+  capability: a bare 404/405 (platform too old to serve the route), the
   gateway's structured 400 reporting custom memory types disabled on the
-  deployment. A structured unknown-type 404 is a request error, not a
+  deployment, or a validation error that refuses the `metadata` or
+  `metadata_filter` field (platform too old to accept it). A structured unknown-type 404 is a request error, not a
   capability gap, and raises `MemoryBadRequestError`.
 
 Transport errors derive from `MemoryAPIError` and carry the HTTP `status` and
@@ -1015,7 +1020,7 @@ agent_engine_sdk_memory/
 ├── _http_runtime.py # _HttpMemoryRuntime — the workflow ops + per-backend profiles
 ├── _direct_crud.py  # empty-tenancy MemoryCrudClient over the shared transport
 ├── _wire.py         # custom-type request-body builders shared by the CRUD clients
-├── _tag_syntax.py   # client-side custom-type name + tag-syntax checks
+├── _tag_syntax.py   # client-side custom-type name + metadata-syntax checks
 ├── _client.py       # MemoryClient — internal HTTP client for the Memory Server API
 └── _denylist.py     # do-not-add dependency denylist (see below)
 ```

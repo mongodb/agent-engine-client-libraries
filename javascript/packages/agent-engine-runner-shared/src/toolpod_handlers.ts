@@ -829,7 +829,7 @@ function buildShellEnv(): Record<string, string> {
  * command unbounded.
  *
  * Threat model: `shell: true` is intentional — agents need pipes, redirects,
- * globs. The sandbox is the Tool Pod itself.
+ * globs. The sandbox is the tool sandbox itself.
  *
  * Per-session isolation gap: unlike the filesystem handlers (which enforce the
  * workspace boundary via `resolvePath()` + `isWithinWorkspace()` realpath

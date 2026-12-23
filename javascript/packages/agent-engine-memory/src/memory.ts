@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  MemoryClientError,
   MemoryIdentityError,
   MemoryNotSupportedError,
   MemoryServerError,
@@ -36,6 +37,7 @@ import {
 } from "./models.js";
 import {
   validateMemoryType,
+  validateMetadataFilterSyntax,
   validateTagSyntax,
   type TagMap,
 } from "./tag_syntax.js";
@@ -55,6 +57,20 @@ function requirePositiveMaxTokens(maxTokens: number | undefined): void {
   if (!Number.isInteger(maxTokens) || maxTokens <= 0) {
     throw new RangeError("maxTokens must be a positive integer");
   }
+}
+
+// Node prints every emitWarning call, so an agent that passes tags in a loop
+// would write one line per call.
+const warnedTagsReplacements = new Set<string>();
+
+function warnTagsDeprecated(replacement: string): void {
+  if (warnedTagsReplacements.has(replacement)) return;
+  warnedTagsReplacements.add(replacement);
+  process.emitWarning(
+    "tags is deprecated and will be removed in a future release; " +
+      `use ${replacement}`,
+    { type: "DeprecationWarning", code: "AE_MEMORY_TAGS_DEPRECATED" },
+  );
 }
 
 /** Trim to a non-empty identity value, or `null` when blank/absent. */
@@ -784,8 +800,8 @@ export class Memory {
    * Save a memory of a declared custom type.
    *
    * The platform stamps identity (org, project, user) and enforces the
-   * type's declared tag schema; this method validates only tag syntax
-   * client-side so mistakes fail fast with server-matching messages.
+   * type's declared metadata keys; this method validates only metadata
+   * syntax client-side so mistakes fail fast with server-matching messages.
    * Built-in types (semantic, episodic, taxonomic, procedural) are
    * rejected — use their dedicated methods.
    */
@@ -793,42 +809,76 @@ export class Memory {
     memoryType: string,
     content: string,
     options?: {
-      tags?: TagMap | null;
+      metadata?: TagMap | null;
       contextualMetadata?: Record<string, unknown> | null;
+      /** @deprecated Use `metadata`. Sent to the platform unchanged. */
+      tags?: TagMap | null;
     },
   ): Promise<CustomMemorySaveResult> {
     validateMemoryType(memoryType);
-    if (options?.tags != null) {
-      validateTagSyntax(options.tags);
+    const metadata = options?.metadata;
+    const tags = options?.tags;
+    if (tags != null) {
+      if (metadata != null) {
+        throw new MemoryClientError(
+          "pass metadata or the deprecated tags, not both",
+        );
+      }
+      warnTagsDeprecated("metadata");
+      validateTagSyntax(tags);
+    } else if (metadata != null) {
+      validateTagSyntax(metadata);
     }
     return this.requireClient().createCustom({
       memoryType,
       content,
-      tags: options?.tags,
+      metadata,
       contextualMetadata: options?.contextualMetadata,
+      tags,
     });
   }
 
   /**
    * Retrieve memories of a declared custom type by semantic query.
    *
-   * Filters are exact-match equality on declared tag keys; result ordering
-   * may improve between releases and is not contractual. One type per call.
+   * Filters are exact-match equality on declared metadata keys; result
+   * ordering may improve between releases and is not contractual. One type
+   * per call. Each `metadataFilter` key is a full path, so a key declared as
+   * `tier` is filtered as `{ "metadata.tier": "gold" }`.
    */
   async retrieve(
     memoryType: string,
     query: string,
-    options?: { tags?: TagMap | null; topK?: number },
+    options?: {
+      metadataFilter?: TagMap | null;
+      topK?: number;
+      /**
+       * @deprecated Use `metadataFilter`. These keys have no `metadata.`
+       * prefix. Sent to the platform unchanged.
+       */
+      tags?: TagMap | null;
+    },
   ): Promise<CustomMemoryRetrieveResult> {
     validateMemoryType(memoryType);
-    if (options?.tags != null) {
-      validateTagSyntax(options.tags);
+    const metadataFilter = options?.metadataFilter;
+    const tags = options?.tags;
+    if (tags != null) {
+      if (metadataFilter != null) {
+        throw new MemoryClientError(
+          "pass metadataFilter or the deprecated tags, not both",
+        );
+      }
+      warnTagsDeprecated("metadataFilter");
+      validateTagSyntax(tags);
+    } else if (metadataFilter != null) {
+      validateMetadataFilterSyntax(metadataFilter);
     }
     return this.requireClient().retrieveCustom({
       memoryType,
       query,
-      tags: options?.tags,
+      metadataFilter,
       topK: options?.topK ?? 10,
+      tags,
     });
   }
 

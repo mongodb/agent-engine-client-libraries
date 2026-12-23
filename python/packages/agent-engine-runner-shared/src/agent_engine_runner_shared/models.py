@@ -3,8 +3,8 @@ Shared Pydantic models for Runner SDK components.
 
 These models define the API contracts between:
 - Orchestration Engine (OE)
-- Agent Execution Runtime (AER)
-- Tool Executor Pod
+- Agent sandbox
+- Tool sandbox
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ class SuspendPayload(BaseModel):
         """Serialize to the suspend wire marker, and record an out-of-band
         suspend request on the current execution frame.
 
-        The Tool Pod honors suspend from that recorded signal — set only here,
+        The tool sandbox honors suspend from that recorded signal — set only here,
         in the tool author's own code — not by sniffing tool-result content, so
         untrusted data a tool relays can no longer forge a HITL suspend. The
         marker string is still returned unchanged for wire/replay compatibility.
@@ -114,7 +114,7 @@ class InterruptResult(BaseModel):
     state needed to resume (LangGraph checkpoint id, ADK function-call
     correlation, etc.) is carried opaquely in ``metadata``: the framework
     adapter writes it on suspend and reads it back from
-    ``RequestContext.metadata`` on resume. The AER reads none of the adapter's
+    ``RequestContext.metadata`` on resume. The agent sandbox reads none of the adapter's
     keys. It adds the run's metadata under the reserved key
     ``agent_engine_run_metadata`` on suspend and removes that key on resume
     before the adapter sees the state.
@@ -187,7 +187,8 @@ class InvokeRequest(BaseModel):
     )
     # Per-agent AER routing
     aer_url: Optional[str] = Field(
-        default=None, description="AER HTTP endpoint for this agent; overrides default AER_URL"
+        default=None,
+        description="Agent sandbox HTTP endpoint for this agent; overrides default AER_URL",
     )
     tool_url: Optional[str] = Field(
         default=None, description="Tool HTTP endpoint for this agent; overrides default TOOL_URL"
@@ -218,7 +219,7 @@ class InvokeResponse(BaseModel):
 
 
 class ExecuteRequest(BaseModel):
-    """Request to execute an agent in AER."""
+    """Request to execute an agent in the agent sandbox."""
 
     platform_trace_id: Optional[str] = Field(
         default=None, description="Platform request trace ID for log correlation"
@@ -251,7 +252,8 @@ class ExecuteRequest(BaseModel):
     )
     user_id: Optional[str] = Field(default=None, description="User ID for personalization")
     session_id: Optional[str] = Field(
-        default=None, description="Session ID; the AER adapter uses this as the LangGraph thread_id"
+        default=None,
+        description="Session ID; the agent sandbox adapter uses this as the LangGraph thread_id",
     )
     workspace_id: Optional[str] = Field(
         default=None, description="Workspace identifier for cost tracking"
@@ -342,7 +344,7 @@ class ExecuteRequest(BaseModel):
 
 
 class ToolExecuteRequest(BaseModel):
-    """Request to execute a tool (AER → OE for approval)."""
+    """Request to execute a tool (agent sandbox → OE for approval)."""
 
     execution_id: str = Field(..., description="Execution identifier")
     tool_name: str = Field(..., description="Name of the tool to execute")
@@ -355,7 +357,7 @@ class ToolExecuteRequest(BaseModel):
     kind: Optional[str] = Field(default=None, description="Explicit observability kind")
     is_local: bool = Field(
         default=True,
-        description="Whether OE should return the approved call to the current AER stack",
+        description="Whether OE should return the approved call to the current agent sandbox stack",
     )
     redact_fields: List[str] = Field(
         default_factory=list,
@@ -488,7 +490,7 @@ class ToolExecuteResponse(BaseModel):
 
 
 class ToolResultRequest(BaseModel):
-    """Report tool execution result (AER → OE)."""
+    """Report tool execution result (agent sandbox → OE)."""
 
     execution_id: str = Field(..., description="Execution identifier")
     step_number: int = Field(..., description="Step number")
@@ -552,7 +554,7 @@ class ToolAuthorization(BaseModel):
 
 
 class ToolPodExecuteRequest(BaseModel):
-    """Request to execute a tool in a Tool Pod."""
+    """Request to execute a tool in a tool sandbox."""
 
     platform_trace_id: Optional[str] = Field(
         default=None, description="Platform request trace ID for log correlation"
@@ -595,6 +597,18 @@ class ToolPodExecuteRequest(BaseModel):
     custom_headers: Optional[Dict[str, str]] = Field(
         default=None, description="Caller-provided custom headers"
     )
+    # exclude/repr keep the secret out of model_dump and reprs. The tool
+    # server clears it once it has read it, so user tool code never sees it.
+    execution_token: Optional[str] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "Tool-scope Orchestration Engine credential for this dispatch. "
+            "The pod presents it on callbacks to that engine and nowhere else. "
+            "Absent from an engine that mints none."
+        ),
+    )
     payload: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Opaque caller-provided invocation payload, forwarded so tools can read it via get_current_payload()",
@@ -611,7 +625,7 @@ class ToolPodExecuteRequest(BaseModel):
     @field_validator("arguments")
     @classmethod
     def validate_argument_size(cls, arguments: Dict[str, Any]) -> Dict[str, Any]:
-        """Bound the JSON payload every Tool Pod callable can receive."""
+        """Bound the JSON payload every tool sandbox callable can receive."""
         try:
             encoded = json.dumps(
                 arguments,
@@ -638,7 +652,7 @@ class ToolPodAuthOutcome(BaseModel):
 
 
 class ToolPodExecuteResponse(BaseModel):
-    """Response from Tool Pod execution."""
+    """Response from tool sandbox execution."""
 
     status: str = Field(..., description="Execution status: success, error")
     result: Optional[Any] = Field(default=None, description="Tool result")
@@ -671,7 +685,7 @@ class ToolPodExecuteResponse(BaseModel):
 
 
 class GuardrailRuntimeStage(str, Enum):
-    """Runtime stage where OE is asking the Tool Pod to evaluate guardrails."""
+    """Runtime stage where OE is asking the tool sandbox to evaluate guardrails."""
 
     LLM_INPUT = "llm_input"
     LLM_OUTPUT = "llm_output"
@@ -680,7 +694,7 @@ class GuardrailRuntimeStage(str, Enum):
 
 
 class GuardrailCheckDecision(str, Enum):
-    """Decision returned by the Tool Pod guardrails evaluator."""
+    """Decision returned by the tool sandbox guardrails evaluator."""
 
     ALLOW = "allow"
     BLOCK = "block"
@@ -690,7 +704,7 @@ class GuardrailCheckDecision(str, Enum):
 
 
 class GuardrailRuntimePolicy(BaseModel):
-    """OE-selected guardrail policy sent to the Tool Pod for evaluation."""
+    """OE-selected guardrail policy sent to the tool sandbox for evaluation."""
 
     id: str = Field(..., description="Guardrail policy identifier")
     type: str = Field(..., description="Guardrail policy type")
@@ -758,7 +772,7 @@ class GuardrailCheckContext(BaseModel):
 
 
 class GuardrailCheckRequest(BaseModel):
-    """Request from OE to Tool Pod to evaluate selected guardrail policies."""
+    """Request from OE to the tool sandbox to evaluate selected guardrail policies."""
 
     execution_id: str = Field(..., description="Execution identifier")
     stage: GuardrailRuntimeStage = Field(..., description="Runtime stage being evaluated")
@@ -782,7 +796,7 @@ class GuardrailCheckEvidence(BaseModel):
 
 
 class GuardrailCheckResponse(BaseModel):
-    """Decision returned by the Tool Pod guardrails evaluator."""
+    """Decision returned by the tool sandbox guardrails evaluator."""
 
     decision: GuardrailCheckDecision = Field(..., description="Guardrails decision")
     allowed: bool = Field(..., description="Whether execution may continue")
@@ -811,7 +825,7 @@ class GuardrailCheckResponse(BaseModel):
 
 
 class InvokeLLMRequestArguments(BaseModel):
-    """Typed invoke_llm arguments forwarded through OE and tool pods."""
+    """Typed invoke_llm arguments forwarded through OE and tool sandboxes."""
 
     model: str = Field(
         ..., description="Model name (e.g. 'gpt-5.4-mini', 'gemini-3-flash-preview')"
@@ -822,7 +836,7 @@ class InvokeLLMRequestArguments(BaseModel):
     llm_id: str = Field(
         default="__default__",
         description="Stable identifier for the LLM instance registered via app.llm(llm_id=...); "
-        "the tool pod resolves this id against its named-LLM registry. "
+        "the tool sandbox resolves this id against its named-LLM registry. "
         "Unnamed app.llm() calls register under the sentinel id '__default__'. "
         "Defaults to '__default__' for backward compatibility with callers that omit this field.",
     )
@@ -837,7 +851,7 @@ class InvokeLLMRequestArguments(BaseModel):
     )
     tool_choice: Optional[JsonValue] = Field(
         default=None,
-        description="Forced tool selection forwarded to the tool pod's bind_tools "
+        description="Forced tool selection forwarded to the tool sandbox's bind_tools "
         "call (e.g. a function name from with_structured_output). LangChain "
         "translates the value against the bound tools.",
     )
@@ -863,7 +877,7 @@ class InvokeLLMRequestArguments(BaseModel):
 
 
 class LLMPodInvokeRequest(BaseModel):
-    """Request to invoke LLM on a tool executor pod."""
+    """Request to invoke LLM on the tool sandbox."""
 
     platform_trace_id: Optional[str] = Field(
         default=None, description="Platform request trace ID for log correlation"
@@ -1173,7 +1187,7 @@ def add_token_usage(
 ) -> Optional[LLMTokenUsage]:
     """Sum LangChain-style additive usage deltas into a cumulative snapshot.
 
-    Missing components count as 0. Tool-pod snapshot merge must not use
+    Missing components count as 0. Tool sandbox snapshot merge must not use
     this helper — OpenAI-style last-chunk snapshots would double-count.
     Adapters should call ``accumulate_stream_usage`` so cumulative
     per-chunk snapshots are not added.
@@ -1397,7 +1411,7 @@ class LLMResult(BaseModel):
 
 
 class LLMPodInvokeResponse(BaseModel):
-    """Response from LLM invocation on a tool executor pod."""
+    """Response from LLM invocation on the tool sandbox."""
 
     status: str = Field(..., description="Execution status: success, error")
     result: Optional[LLMResponse] = Field(
@@ -1424,7 +1438,7 @@ class LLMPodInvokeResponse(BaseModel):
 
 
 class LLMPodStreamEvent(BaseModel):
-    """SSE event emitted by a tool pod during invoke_llm streaming."""
+    """SSE event emitted by a tool sandbox during invoke_llm streaming."""
 
     content: Optional[str] = Field(default=None, description="Generated text delta")
     tool_call_chunks: Optional[List[ToolCallChunk]] = Field(
@@ -1470,7 +1484,7 @@ class LLMPodStreamEvent(BaseModel):
 
 
 class ExecutorCallbackRequest(BaseModel):
-    """Callback from AER to OE when execution completes or suspends."""
+    """Callback from the agent sandbox to OE when execution completes or suspends."""
 
     attempt_id: Optional[str] = Field(
         default=None,
@@ -1594,7 +1608,8 @@ class Execution(BaseModel):
     )
     # Per-agent AER routing
     aer_url: Optional[str] = Field(
-        default=None, description="AER HTTP endpoint for this agent; overrides default AER_URL"
+        default=None,
+        description="Agent sandbox HTTP endpoint for this agent; overrides default AER_URL",
     )
     tool_url: Optional[str] = Field(
         default=None, description="Tool HTTP endpoint for this agent; overrides default TOOL_URL"
@@ -1764,7 +1779,7 @@ class ToolDefinition(BaseModel):
 
 
 class AERExecuteResponse(BaseModel):
-    """Response from AER /execute endpoint.
+    """Response from the agent sandbox /execute endpoint.
 
     Returned on normal completion, HITL suspension, or cancellation of the
     handler task by a drain/teardown.
@@ -1792,7 +1807,7 @@ class ToolsListResponse(BaseModel):
         ..., description="Registered tool definitions with name and metadata"
     )
     count: Optional[int] = Field(
-        default=None, description="Number of registered tools (included by Tool Pod)"
+        default=None, description="Number of registered tools (included by the tool sandbox)"
     )
 
 

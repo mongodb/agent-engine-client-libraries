@@ -36,8 +36,10 @@ from agent_engine_sdk.models import (
     SessionSummary,
     StreamEvent,
     TextBlock,
+    ToolAdditionBlock,
     ToolCallChunk,
     ToolDefinition,
+    ToolRemovalBlock,
     collect_message_artifact_metadata,
 )
 
@@ -72,7 +74,9 @@ __all__ = [
     "ExecutionResult",
     "StreamEvent",
     "TextBlock",
+    "ToolAdditionBlock",
     "ToolCallChunk",
+    "ToolRemovalBlock",
     "ToolDefinition",
     "collect_message_artifact_metadata",
 ]

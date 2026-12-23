@@ -20,7 +20,7 @@ import {
   platformToLcMessage,
   toToolMessageContent,
 } from "../src/messages.js";
-import type { Message } from "@mongodb-js/agent-engine-sdk";
+import { MessageSchema, type Message } from "@mongodb-js/agent-engine-sdk";
 
 describe("assignMissingGraphInputMessageIds", () => {
   const missingId = (index: number) => `message-${index}`;
@@ -426,6 +426,43 @@ describe("round-trip — platform ↔ LangChain", () => {
 // ---------------------------------------------------------------------------
 // Multimodal — ports of test_messages.py multimodal suite
 // ---------------------------------------------------------------------------
+
+describe("tool-reveal blocks", () => {
+  it.each(["tool_addition", "tool_removal"])(
+    "%s keeps its shape through both converters",
+    (blockType) => {
+      const block = {
+        type: blockType,
+        name: "lookup",
+        extra: { nested: [1, 2] },
+      };
+      const original = new SystemMessage({
+        content: [{ type: "text", text: "hi" }, block],
+      });
+
+      const back = platformToLcMessage(lcToPlatformMessage(original));
+
+      expect(back).toBeInstanceOf(SystemMessage);
+      expect(back?.content).toEqual([{ type: "text", text: "hi" }, block]);
+    },
+  );
+
+  it.each(["tool_addition", "tool_removal"])(
+    "%s survives wire validation on the tool pod",
+    (blockType) => {
+      const block = { type: blockType, name: "lookup" };
+      const platform = lcToPlatformMessage(
+        new SystemMessage({ content: [block] }),
+      );
+
+      const received = MessageSchema.parse(
+        JSON.parse(JSON.stringify(platform)),
+      );
+
+      expect(platformToLcMessage(received)?.content).toEqual([block]);
+    },
+  );
+});
 
 describe("multimodal content", () => {
   it("preserves multiple text blocks as a structured payload (TS leaves them intact)", () => {

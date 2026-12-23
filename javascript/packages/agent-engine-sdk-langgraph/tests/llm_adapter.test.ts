@@ -52,6 +52,31 @@ describe("LangChainLLMAdapter — constructor", () => {
     expect((adapter as unknown as { llm: unknown }).llm).toBe(bound);
   });
 
+  it("hands an Anthropic client the exact Anthropic tool shape", () => {
+    const llm = {
+      _llmType: () => "anthropic",
+      invoke: vi.fn(),
+      bindTools: vi.fn().mockReturnValue({ invoke: vi.fn() }),
+    };
+    const tool = new LLMToolSchema({
+      name: "lookup",
+      description: "Look up.",
+      parameters: { type: "object" },
+      defer_loading: true,
+    });
+
+    new LangChainLLMAdapter(llm as never, [tool]);
+
+    expect(llm.bindTools.mock.calls[0]?.[0]).toEqual([
+      {
+        name: "lookup",
+        description: "Look up.",
+        input_schema: { type: "object" },
+        defer_loading: true,
+      },
+    ]);
+  });
+
   it("does NOT call bindTools when tools are omitted", () => {
     // Python: test_no_bind_tools_when_none.
     const llm = { invoke: vi.fn(), bindTools: vi.fn() };

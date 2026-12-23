@@ -16,7 +16,8 @@ import json
 import logging
 import time
 from contextlib import aclosing, asynccontextmanager
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from agent_engine_sdk.models import LLMStreamChunk, LLMToolSchema, Message, ToolCallChunk
 from fastapi import FastAPI, Request
@@ -29,6 +30,11 @@ from agent_engine_runner_shared.caller_trace import (
 )
 from agent_engine_runner_shared.context import bind_log_execution_id
 from agent_engine_runner_shared.error_reporting import redact_text
+from agent_engine_runner_shared.execution_credential import (
+    ExecutionCredential,
+    bind_execution_credential,
+    strip_reserved_custom_headers,
+)
 from agent_engine_runner_shared.guardrails_evaluator import evaluate_guardrail_check
 from agent_engine_runner_shared.hooks import (
     entrypoint_scope,
@@ -94,6 +100,7 @@ if TYPE_CHECKING:
     from starlette.types import Send
 
     from agent_engine_runner_shared.context import OwnerUrlFailureState
+    from agent_engine_runner_shared.mcp_lock import McpLock
     from agent_engine_runner_shared.runtime import TenantRuntime
 
 
@@ -232,6 +239,19 @@ def _llm_failure_error_code(error: Exception) -> Optional[str]:
     return None
 
 
+def _resolve_callback_urls(request: ToolPodExecuteRequest) -> Tuple[str, Optional[str]]:
+    """Return the trusted OE callback base and the validated owner URL.
+
+    The runner's own configured OE (deploy-time OE_URL) wins over the request
+    field, which is only honoured when no OE_URL is stamped (local dev /
+    tests). The owner URL is validated against that trusted anchor, not the
+    raw request value. Both resolvers log a discarded value, so a call
+    resolves once and passes the pair on.
+    """
+    oe_url = resolve_oe_url(request.oe_url or "")
+    return oe_url, resolve_owner_url(request.oe_owner_url, oe_url)
+
+
 class _ClosingStreamingResponse(StreamingResponse):
     """Closes its generator in the response task when streaming stops.
 
@@ -294,10 +314,14 @@ class ToolExecution:
     # KeyError with the real cause. Defaulted at class level so an instance
     # built without __init__ degrades to the plain KeyError.
     _llm_registry_load_error: Optional[Exception] = None
+    # mcp-tools.lock.json, read once by prepare(); None when there is none.
+    _mcp_lock: Optional["McpLock"] = None
 
     async def prepare(self) -> None:
-        """Register built-in tool handlers."""
+        """Register built-in tool handlers and read the MCP lock."""
         from agent_engine_runner_shared import toolpod_handlers
+
+        self._load_mcp_lock()
 
         # The agent.yaml `connectors` entries are materialized in-process from
         # local files. Shape check: mocked configs auto-create truthy attributes.
@@ -359,6 +383,25 @@ class ToolExecution:
 
         # Populate the registry while the guest warms, before the first model request.
         await self._ensure_llm_registry_loaded()
+
+    def _load_mcp_lock(self) -> None:
+        """Read ``mcp-tools.lock.json`` beside agent.yaml and check it against agent.yaml.
+
+        Every locked server's calls are limited to its recorded tools. A lock
+        that disagrees with agent.yaml, or a missing entry for an OAuth app
+        server, fails startup as it does in the runtime.
+        """
+        agent_config = self.runtime.agent_config
+        # Shape check: mocked configs auto-create truthy attributes.
+        servers = getattr(getattr(agent_config, "mcp", None), "servers", None)
+        if not isinstance(servers, dict) or not servers:
+            return
+        from agent_engine_runner_shared.mcp_lock import check_mcp_lock, load_mcp_lock
+
+        path = getattr(agent_config, "path", None)
+        lock = load_mcp_lock(path if isinstance(path, Path) else None)
+        check_mcp_lock(agent_config.mcp, lock)
+        self._mcp_lock = lock
 
     async def close_connector_runtime(self) -> None:
         """Close pooled connector transports after invocations have finished."""
@@ -600,6 +643,7 @@ class ToolExecution:
         pod_name: str,
         *,
         owner_url_failure: Optional["OwnerUrlFailureState"] = None,
+        callback_urls: Optional[Tuple[str, Optional[str]]] = None,
     ) -> ToolPodExecuteResponse:
         """Run an already-resolved tool under request-scoped execution context."""
         from agent_engine_runner_shared.connectors.runtime import connector_environment
@@ -614,18 +658,13 @@ class ToolExecution:
             install_tool_custom_event_transport,
         )
 
-        # Pin the callback base to the runner's own configured OE (deploy-time
-        # OE_URL) before it is used as the callback base or the owner-URL trust
-        # anchor. The request field is only honoured when no OE_URL is stamped
-        # (local dev / tests). Resolving once here means the owner URL is
-        # validated against a trusted anchor, not the raw request value.
-        oe_url = resolve_oe_url(request.oe_url or "")
+        oe_url, oe_owner_url = callback_urls or _resolve_callback_urls(request)
         context_tokens = set_execution_context(
             trace_id=request.platform_trace_id,
             execution_id=request.execution_id,
             wrapper=None,
             oe_url=oe_url,
-            oe_owner_url=resolve_owner_url(request.oe_owner_url, oe_url),
+            oe_owner_url=oe_owner_url,
             owner_url_failure=owner_url_failure,
             user_id=request.user_id,
             session_id=request.session_id,
@@ -699,7 +738,8 @@ class ToolExecution:
 
         Tool Pods intentionally skip remote ``tools/list`` discovery during startup.
         They only need to execute the server-prefixed tool name OE sends after AER
-        has already discovered and bound the schema.
+        has already discovered and bound the schema. The lock read at startup
+        limits every locked server to its recorded tools.
         """
         from agent_engine_runner_shared.mcp_tools import (
             make_mcp_tool_pod_callable,
@@ -711,6 +751,7 @@ class ToolExecution:
             sdk_tool_name,
             mcp_server_name,
             mcp_tool_name,
+            lock=self._mcp_lock,
         )
         if binding is None:
             return None
@@ -1133,6 +1174,15 @@ class ToolServer(ToolExecution, BaseServer):
         """Execute a tool function for an HTTP ``/execute`` call."""
         import socket
 
+        # The tool-scope credential arrives on the body. Drop it before
+        # logging or user code, and before custom_headers enter the execution
+        # context: that map is readable by the tool. Bound for the call so
+        # the platform client presents it only to this engine.
+        callback_urls = _resolve_callback_urls(request)
+        credential = ExecutionCredential.for_oe(request.execution_token, *callback_urls)
+        request.execution_token = None
+        request.custom_headers = strip_reserved_custom_headers(request.custom_headers)
+
         log_tool_request(
             request.tool_name or "(empty)",
             request.arguments,
@@ -1160,8 +1210,13 @@ class ToolServer(ToolExecution, BaseServer):
             request.execution_id, drain_task, step_number=request.step_number
         )
         try:
-            async with self._credential_isolation():
-                return await self._run_resolved_tool(resolved, request, pod_name)
+            # Bound around the thread-pool handoff: sync tools run in
+            # asyncio.to_thread, which copies the context at the call.
+            with bind_execution_credential(credential):
+                async with self._credential_isolation():
+                    return await self._run_resolved_tool(
+                        resolved, request, pod_name, callback_urls=callback_urls
+                    )
         finally:
             self.drain_registry.end_work(drain_handle)
 

@@ -55,7 +55,7 @@ class BaseAgent(Protocol):
 class BaseLLM(Protocol):
     """Framework-neutral LLM protocol.
 
-    Used at runtime by the ToolPod.
+    Used at runtime by the tool sandbox.
     """
 
     def invoke(self, messages: list[Message], **kwargs: object) -> LLMResponse: ...
@@ -73,7 +73,7 @@ class BaseLLM(Protocol):
 class BaseExecutionCallback(Protocol):
     """Framework-neutral callback for observability during agent execution.
 
-    Replaces LangChain's ``BaseCallbackHandler``. The AER injects an
+    Replaces LangChain's ``BaseCallbackHandler``. The agent sandbox injects an
     implementation that forwards node events to the OE for logging.
     Framework adapters (e.g. sdk-langgraph) bridge from the framework's
     native callback system to this protocol.

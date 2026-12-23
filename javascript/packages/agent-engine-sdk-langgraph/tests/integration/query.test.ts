@@ -25,7 +25,9 @@ import { MongoClient, Binary } from "mongodb";
 import { MongoDBSaver } from "@langchain/langgraph-checkpoint-mongodb";
 import {
   StateGraph,
+  StateSchema,
   MessagesAnnotation,
+  MessagesDeltaValue,
   START,
   END,
 } from "@langchain/langgraph";
@@ -598,6 +600,45 @@ describe.skipIf(TEST_MONGO_URI === "")(
             ["user", "ping"],
             ["assistant", "pong"],
           ]);
+        },
+        TIMEOUT,
+      );
+    });
+
+    // Contract with LangGraph: the history endpoint must return what LangGraph
+    // itself reports as the session state, whatever format the checkpointer
+    // stores `messages` in. A delta channel stores only each step's change, so
+    // a read path that takes the latest checkpoint's `messages` returns an
+    // empty history (deep agent sessions).
+    describe("delta-channel messages", () => {
+      const DELTA_TURNS = 3;
+      const DeltaState = new StateSchema({ messages: MessagesDeltaValue });
+
+      test(
+        "returns the same messages LangGraph reports as the session state",
+        async () => {
+          const graph = new StateGraph(DeltaState)
+            .addNode("respond", (state) => ({
+              messages: [new AIMessage(`reply ${state.messages.length}`)],
+            }))
+            .addEdge(START, "respond")
+            .addEdge("respond", END)
+            .compile({ checkpointer: saver });
+          const config = { configurable: { thread_id: "sess-delta" } };
+          for (let turn = 0; turn < DELTA_TURNS; turn++) {
+            await graph.invoke(
+              { messages: [new HumanMessage(`question ${turn}`)] },
+              config,
+            );
+          }
+          const expected = (await graph.getState(config)).values.messages;
+
+          const { messages } = await plugin.getMessagesForSession("sess-delta");
+
+          expect(expected).toHaveLength(DELTA_TURNS * 2);
+          expect(messages.map((message) => message.content)).toEqual(
+            expected.map((message: BaseMessage) => message.content),
+          );
         },
         TIMEOUT,
       );

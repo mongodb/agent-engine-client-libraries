@@ -49,6 +49,7 @@ from .cancelled_turn import (
     CANCELLED_TURN_METADATA_KEY,
     cancelled_opener_ids_from_metadata,
 )
+from .delta_messages import load_delta_messages
 from .thread_id import (
     session_id_from_thread_id,
     thread_ids_for_query,
@@ -93,6 +94,12 @@ _AGGREGATION_TIMEOUT_MS = 15_000
 # to "no stopped turns" instead of failing an otherwise-successful transcript.
 _SESSION_READ_BUDGET_SECONDS = 8.0
 _CANCELLED_TURN_READ_BUDGET_SECONDS = 3.0
+
+# The delta-channel rebuild walks the checkpoint chain one ``aget_tuple`` at a
+# time, so it gets its own budget instead of sharing what the checkpoint listing
+# left over. The OE's 10s proxy bound still applies; past it the OE reports the
+# error.
+_DELTA_REBUILD_BUDGET_SECONDS = 8.0
 
 # Cap on the cancelled turns the lookup resolves. Markers are one per cancelled
 # turn, so this bounds cancelled turns, not checkpoints.
@@ -293,6 +300,33 @@ class LangGraphQueryPlugin:
             self._collect_checkpoints_for_thread_ids(thread_ids),
             timeout=remaining,
         )
+
+        # Delta-channel agents (deep agents) keep no list in most checkpoints, so
+        # the newest root checkpoint has none; replay it from the checkpoint
+        # chain. A cancelled-turn marker stores a plain list at the tip, so a
+        # delta session is also recognized by any root checkpoint that versions
+        # ``messages`` without holding a list.
+        newest_root = next(
+            (cp for cp in checkpoints_newest_first if _is_root_checkpoint(cp)), None
+        )
+        if (
+            newest_root is not None
+            and _has_messages_channel_version(newest_root)
+            and any(
+                _is_delta_backed_messages_checkpoint(cp)
+                for cp in checkpoints_newest_first
+            )
+        ):
+            # A timeout propagates: reporting a delta-backed session as empty
+            # would look like a ready, empty history.
+            return await asyncio.wait_for(
+                load_delta_messages(
+                    self._checkpointer,
+                    newest_root.config,
+                    _MAX_CHECKPOINTS_PER_SESSION,
+                ),
+                timeout=_DELTA_REBUILD_BUDGET_SECONDS,
+            )
 
         # Keep only checkpoints whose ``messages`` channel is a usable list;
         # everything else is skipped. The most recent such checkpoint is the
@@ -624,6 +658,30 @@ def _extract_messages(checkpoint_tuple: Any) -> list[Any] | None:
         return None
     messages = channel_values.get("messages")
     return messages if isinstance(messages, list) else None
+
+
+def _is_root_checkpoint(checkpoint_tuple: Any) -> bool:
+    """Subgraph checkpoints carry a non-empty namespace; the session's own do not."""
+    config = getattr(checkpoint_tuple, "config", None) or {}
+    return not (config.get("configurable") or {}).get("checkpoint_ns")
+
+
+def _has_messages_channel_version(checkpoint_tuple: Any) -> bool:
+    """A delta channel between snapshots has a version but no stored value; a
+    thread with no messages channel has neither, so it skips the chain walk."""
+    checkpoint = getattr(checkpoint_tuple, "checkpoint", None)
+    if not isinstance(checkpoint, dict):
+        return False
+    versions = checkpoint.get("channel_versions")
+    return isinstance(versions, dict) and versions.get("messages") is not None
+
+
+def _is_delta_backed_messages_checkpoint(checkpoint_tuple: Any) -> bool:
+    return (
+        _is_root_checkpoint(checkpoint_tuple)
+        and _has_messages_channel_version(checkpoint_tuple)
+        and _extract_messages(checkpoint_tuple) is None
+    )
 
 
 def _checkpoint_timestamp(checkpoint_tuple: Any) -> str:

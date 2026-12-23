@@ -9,6 +9,7 @@ via `resolve_identity`; tenancy never appears in any public signature.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import uuid
 import warnings
@@ -26,11 +27,13 @@ from agent_engine_sdk_memory._http_runtime import (
 )
 from agent_engine_sdk_memory._tag_syntax import (
     validate_memory_type,
+    validate_metadata_filter_syntax,
     validate_tag_syntax,
 )
 from agent_engine_sdk_memory._wire import utc_iso
 from agent_engine_sdk_memory.errors import (
     MemoryBadRequestError,
+    MemoryClientError,
     MemoryIdentityError,
     MemoryNotSupportedError,
     MemorySearchWarning,
@@ -96,6 +99,41 @@ _CUSTOM_TYPES_DISABLED_MSG = (
 _FLAG_OFF_MARKER = "custom_memory_types is not enabled"
 
 
+_CUSTOM_METADATA_UNSUPPORTED_MSG = (
+    "this platform version does not accept metadata for custom memory types; "
+    "save/retrieve with metadata requires a newer platform release"
+)
+
+_CUSTOM_METADATA_FIELDS = frozenset({"metadata", "metadata_filter"})
+
+
+def _rejects_metadata_fields(exc: MemoryBadRequestError) -> bool:
+    """True when a platform that predates the metadata request fields refused
+    them. Such a platform reports each one as an unknown body field."""
+    if exc.status != 422:
+        return False
+    # str(exc) appends the error code when one is set, which is not JSON.
+    try:
+        detail = json.loads(exc.message).get("detail")
+    except (ValueError, AttributeError):
+        return False
+    if not isinstance(detail, list):
+        return False
+    for raw in cast("list[Any]", detail):
+        if not isinstance(raw, dict):
+            continue
+        item = cast("dict[str, Any]", raw)
+        loc = item.get("loc")
+        if (
+            item.get("type") == "extra_forbidden"
+            and isinstance(loc, list)
+            and loc
+            and loc[-1] in _CUSTOM_METADATA_FIELDS
+        ):
+            return True
+    return False
+
+
 def _map_custom_route_error(exc: MemoryBadRequestError) -> Exception:
     """Distinguish an absent route (old backend / feature flag off) from the
     server's structured unknown-type 404, which names the type in its body."""
@@ -103,7 +141,18 @@ def _map_custom_route_error(exc: MemoryBadRequestError) -> Exception:
         return MemoryNotSupportedError(_CUSTOM_TYPES_UNSUPPORTED_MSG)
     if exc.status == 400 and _FLAG_OFF_MARKER in str(exc):
         return MemoryNotSupportedError(_CUSTOM_TYPES_DISABLED_MSG)
+    if _rejects_metadata_fields(exc):
+        return MemoryNotSupportedError(_CUSTOM_METADATA_UNSUPPORTED_MSG)
     return exc
+
+
+def _warn_tags_deprecated(replacement: str) -> None:
+    warnings.warn(
+        f"tags is deprecated and will be removed in a future release; "
+        f"use {replacement}",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 @contextlib.contextmanager
@@ -1175,42 +1224,55 @@ class Memory:
         memory_type: str,
         content: str,
         *,
-        tags: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
         contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemorySaveResult:
         """Save a memory of a declared custom type.
 
         The platform stamps identity (org, project, user) and enforces the
-        type's declared tag schema; this method validates only tag syntax
-        client-side so mistakes fail fast with server-matching messages.
+        type's declared metadata keys; this method validates only metadata
+        syntax client-side so mistakes fail fast with server-matching messages.
 
         Args:
             memory_type: A custom type declared in the project's memory
                 configuration. Built-in types (semantic, episodic, taxonomic,
                 procedural) are rejected — use their dedicated methods.
             content: The content to store and embed.
-            tags: Declared tag keys with scalar values. Dotted keys
+            metadata: Declared metadata keys with scalar values. Dotted keys
                 ("profile.location") and one-level nested mappings are
                 equivalent.
             contextual_metadata: Arbitrary additional context; stored as-is,
                 never filterable.
+            tags: Deprecated name of ``metadata``. It emits a
+                ``DeprecationWarning`` and is sent to the platform unchanged.
 
         Raises:
-            MemoryClientError: If the type name is built-in/empty or a tag
-                fails syntax checks (a ``ValueError`` subclass).
+            MemoryClientError: If the type name is built-in/empty, a metadata
+                key fails syntax checks, or ``metadata`` and ``tags`` are both
+                passed (a ``ValueError`` subclass).
             MemoryNotSupportedError: If this handle has no CRUD client, or the
-                platform does not support custom memory types.
+                platform does not support custom memory types or their
+                ``metadata`` field.
         """
         validate_memory_type(memory_type)
         if tags is not None:
+            if metadata is not None:
+                raise MemoryClientError(
+                    "pass metadata or the deprecated tags, not both"
+                )
+            _warn_tags_deprecated("metadata")
             validate_tag_syntax(tags)
+        elif metadata is not None:
+            validate_tag_syntax(metadata)
         client = self._require_client()
         with _custom_route_errors():
             return client.create_custom(
                 memory_type=memory_type,
                 content=content,
-                tags=tags,
+                metadata=metadata,
                 contextual_metadata=contextual_metadata,
+                tags=tags,
             )
 
     def retrieve(
@@ -1218,34 +1280,53 @@ class Memory:
         memory_type: str,
         query: str,
         *,
-        tags: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
         top_k: int = 10,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemoryRetrieveResult:
         """Retrieve memories of a declared custom type by semantic query.
 
-        Filters are exact-match equality on declared tag keys; result ordering
-        may improve between releases and is not contractual.
+        Filters are exact-match equality on declared metadata keys; result
+        ordering may improve between releases and is not contractual.
 
         Args:
             memory_type: A custom type declared in the project's memory
                 configuration; one type per call.
             query: Query text for semantic search.
-            tags: Equality filters on declared tag keys.
+            metadata_filter: Equality filters on declared metadata keys. Keys
+                are full paths, so a key declared as ``tier`` is filtered
+                as ``{"metadata.tier": "gold"}``; nothing is prefixed for you.
             top_k: Maximum number of results (server enforces 1-100).
+            tags: Deprecated form of ``metadata_filter`` whose keys carry no
+                ``metadata.`` prefix. It emits a ``DeprecationWarning`` and is
+                sent to the platform unchanged.
 
         Raises:
-            MemoryClientError: If the type name is built-in/empty or a tag
-                fails syntax checks (a ``ValueError`` subclass).
+            MemoryClientError: If the type name is built-in/empty, a filter
+                key fails syntax checks, or ``metadata_filter`` and ``tags``
+                are both passed (a ``ValueError`` subclass).
             MemoryNotSupportedError: If this handle has no CRUD client, or the
-                platform does not support custom memory types.
+                platform does not support custom memory types or their
+                ``metadata_filter`` field.
         """
         validate_memory_type(memory_type)
         if tags is not None:
+            if metadata_filter is not None:
+                raise MemoryClientError(
+                    "pass metadata_filter or the deprecated tags, not both"
+                )
+            _warn_tags_deprecated("metadata_filter")
             validate_tag_syntax(tags)
+        elif metadata_filter is not None:
+            validate_metadata_filter_syntax(metadata_filter)
         client = self._require_client()
         with _custom_route_errors():
             return client.retrieve_custom(
-                memory_type=memory_type, query=query, tags=tags, top_k=top_k
+                memory_type=memory_type,
+                query=query,
+                metadata_filter=metadata_filter,
+                top_k=top_k,
+                tags=tags,
             )
 
     # =========================================================================

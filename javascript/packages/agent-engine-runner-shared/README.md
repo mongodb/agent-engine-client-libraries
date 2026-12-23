@@ -8,7 +8,7 @@ server adapters used by the TypeScript LangGraph SDK.
 
 This package is an open-source runtime integration library. Running an agent
 through the managed service requires Atlas Agent Engine services such as the
-Orchestration Engine and Agent Execution Runtime; those services are not
+Orchestration Engine and the agent sandbox; those services are not
 distributed with this package.
 > This is an internal core package; agents don't install it directly. Install a
 > framework SDK (`@mongodb-js/agent-engine-sdk-langgraph`), which depends on it.

@@ -37,6 +37,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from agent_engine_runner_shared.a2a_headers import without_a2a_headers
 from agent_engine_runner_shared.context import (
     get_current_execution_id,
     get_current_oe_owner_url,
@@ -417,10 +418,10 @@ class ToolCallTimeoutError(ToolExecutionError):
 
 
 class OperationalStepAllocator:
-    """Process-local operational step_number mint for one AER execution.
+    """Process-local operational step_number mint for one agent sandbox execution.
 
     Shared by SecureToolWrapper and SecureLLMProxy so parallel tools and LLM
-    calls cannot collide under a single AER. Not a multi-OE authority.
+    calls cannot collide under a single agent sandbox. Not a multi-OE authority.
     """
 
     __slots__ = ("_lock", "_n", "_allocations")
@@ -606,7 +607,7 @@ class LLMInvocationError(Exception):
     provider failed; omit it for relay, truncation, or guardrail plumbing that
     uses this same exception type.
 
-    ``error_code`` is the machine-readable classification the tool pod stamped
+    ``error_code`` is the machine-readable classification the tool sandbox stamped
     on the failure (e.g. a provider credential rejection), when it did. It
     travels to the OE/UI on the ERROR chunk metadata instead of the generic
     invocation code so consumers can classify without string-matching prose.
@@ -766,7 +767,9 @@ def _request_oe_approval(
         provider=provider,
         scopes=scopes or [],
         metadata=metadata or {},
-        custom_headers=custom_headers,
+        # The OE forwards these to the tool pod, and tools must never hold an
+        # A2A credential, even when the OE-side strip is off.
+        custom_headers=without_a2a_headers(custom_headers),
         trace_id=trace_id,
         span_id=span_id,
         review_protocol=review_protocol,
@@ -1136,7 +1139,7 @@ class SecureToolWrapper:
         self.execution_id = execution_id
         self.durable_memory = durable_memory
         self._call_registry = call_registry
-        # Shared with SecureLLMProxy for this execution (single-AER assumption).
+        # Shared with SecureLLMProxy for this execution (single-agent-sandbox assumption).
         self.operational_steps = OperationalStepAllocator()
         self.custom_headers: Dict[str, str] = custom_headers or {}
         self._workflow: Any | None = None
@@ -1216,7 +1219,7 @@ class SecureToolWrapper:
                 coerces the sentinel immediately. On the durable workflow route
                 the sentinel is recorded as a reserved wire marker (replay needs
                 JSON) and restored on the caller's side of the replay boundary.
-            is_local: Whether OE should return the approved call to this AER.
+            is_local: Whether OE should return the approved call to this agent sandbox.
             local_executor: Callback that invokes the registered tool on the
                 current framework stack. Required for local tools.
             on_unknown_outcome: What a retry does when the runner was lost while
@@ -2112,7 +2115,7 @@ def create_secure_tool_function(
         tool_name: Name of the tool
         allow_direct: Whether to allow direct execution when wrapper is missing
         metadata: Optional execution metadata to send to OE
-        is_local: Whether to execute the approved tool on the current AER stack
+        is_local: Whether to execute the approved tool on the current agent sandbox stack
         response_format: The wire format the caller's StructuredTool is built
             with. See ``_coerce_content_and_artifact``.
         tool_declared_format: The tool author's own original format, used only

@@ -102,7 +102,7 @@ class ADKBaseAgent(BaseAgent):
     def cancelled_history_scope(
         self, ctx: RequestContext, input: AgentInput
     ) -> Generator[CancelledHistory]:
-        """Expose cancellation capture to the shared AER reporting lifecycle.
+        """Expose cancellation capture to the shared agent sandbox reporting lifecycle.
 
         The runner enters this scope before the durable attempt's work runs, so a
         Stop that tears the run down mid-turn can still retain the stopped

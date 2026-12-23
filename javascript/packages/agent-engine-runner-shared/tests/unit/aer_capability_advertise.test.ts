@@ -138,6 +138,7 @@ describe("AER capability advertise", () => {
       owner_callback_fallback: true,
       durable_ack: true,
       stream_journal: true,
+      execution_token: true,
     });
     expect(server.capabilitiesAdvertised).toBe(true);
   });
@@ -224,6 +225,7 @@ describe("AER capability advertise", () => {
       owner_callback_fallback: true,
       durable_ack: true,
       stream_journal: true,
+      execution_token: true,
     });
     // The agent config object itself is untouched by the injection.
     expect(explicitFeatures(cfg.features)).toEqual({});

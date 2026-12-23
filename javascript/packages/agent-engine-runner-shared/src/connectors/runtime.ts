@@ -27,7 +27,7 @@ const currentConnectorEnvironment = new AsyncLocalStorage<
 /**
  * Bind the tenant environment captured for one connector invocation.
  *
- * The Tool Pod may run concurrent calls whose metadata secrets differ. Keep
+ * The tool sandbox may run concurrent calls whose metadata secrets differ. Keep
  * the captured environment request-local instead of reading the live process
  * environment when the executor eventually builds the request.
  */
@@ -38,7 +38,7 @@ export function withConnectorEnvironment<T>(
   return currentConnectorEnvironment.run(env, fn);
 }
 
-/** One connector tool and the Tool Pod callable bound to its executor. */
+/** One connector tool and the tool sandbox callable bound to its executor. */
 export class ConnectorToolRegistration {
   constructor(
     readonly tool: BundledTool,

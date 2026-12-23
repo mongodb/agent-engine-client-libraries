@@ -16,8 +16,8 @@ Two identities participate in the flow:
   stable activity id for that position, which is the public suspend/resume id.
 
 Direct graph-node interrupts and interrupts inside registered local tools are
-supported. The local-tool callback runs in-process in AER, where LangGraph's
-active configuration is available. Remote Tool Pod interrupts are not
+supported. The local-tool callback runs in-process in the agent sandbox, where LangGraph's
+active configuration is available. Remote tool sandbox interrupts are not
 supported by the durable adapter.
 
 ## End-to-end flow
@@ -55,7 +55,7 @@ sequenceDiagram
 
 The secure wrapper starts the tool's normal durable activity before executing
 its body. OE approval returns `route_to=callback`, so the registered callback
-runs on the active AER stack and can call LangGraph's native `interrupt()`.
+runs on the active agent sandbox stack and can call LangGraph's native `interrupt()`.
 
 `GraphInterrupt` is framework control flow, not a failed or completed tool
 result. [`run_serial_activity`](../../agent-engine-runner-shared/src/agent_engine_runner_shared/workflow/activity.py)
@@ -184,7 +184,7 @@ iteration before the next iteration invokes the resume command.
 - Parallel interrupted activities are supported as one atomic frontier.
 - Generic durable workflow values must be JSON-safe so they can be represented
   exactly across the protobuf boundary.
-- Remote Tool Pod interrupts and static `interrupt_before` /
+- Remote tool sandbox interrupts and static `interrupt_before` /
   `interrupt_after` pauses are rejected for durable workflows.
 - The legacy `app.suspend()` wait is rejected on durable activities: a tool
   that returns its payload fails with guidance to use `interrupt()`. Every

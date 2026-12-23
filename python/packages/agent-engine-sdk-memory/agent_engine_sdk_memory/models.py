@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, NotRequired
+from typing import Any, NotRequired, cast
 
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import TypedDict  # Pydantic requires this on Python < 3.12
@@ -495,13 +495,36 @@ class ContextResponse(BaseModel):
 # =============================================================================
 
 
+def _mirror_metadata_and_tags(data: Any) -> Any:
+    # A platform release that predates the rename answers with tags only, and
+    # callers written for it read the tags attribute.
+    if not isinstance(data, dict):
+        return data
+    body = cast("dict[str, Any]", data)
+    if "metadata" in body and "tags" not in body:
+        return {**body, "tags": body["metadata"]}
+    if "tags" in body and "metadata" not in body:
+        return {**body, "metadata": body["tags"]}
+    return body
+
+
 class CustomMemorySaveResult(BaseModel):
     """Result of saving a custom-type memory."""
 
     id: str = Field(..., description="The stored memory's identifier")
     type: str = Field(..., description="The custom memory type name")
-    tags: dict[str, TagScalar] = Field(..., description="The stored, echoed tag values")
+    metadata: dict[str, TagScalar] = Field(
+        ..., description="The stored, echoed metadata values"
+    )
+    tags: dict[str, TagScalar] = Field(
+        ..., description="Deprecated. The same values as metadata"
+    )
     has_embedding: bool = Field(..., description="Whether the content was embedded")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_either_name(cls, data: Any) -> Any:
+        return _mirror_metadata_and_tags(data)
 
 
 class RetrievedCustomMemory(BaseModel):
@@ -510,8 +533,11 @@ class RetrievedCustomMemory(BaseModel):
     id: str = Field(..., description="The memory's identifier")
     type: str = Field(..., description="The custom memory type name")
     content: str = Field(..., description="The stored content")
+    metadata: dict[str, TagScalar] = Field(
+        ..., description="The memory's stored metadata values"
+    )
     tags: dict[str, TagScalar] = Field(
-        ..., description="The memory's stored tag values"
+        ..., description="Deprecated. The same values as metadata"
     )
     contextual_metadata: dict[str, Any] | None = Field(
         default=None,
@@ -523,6 +549,11 @@ class RetrievedCustomMemory(BaseModel):
     agent_id: str | None = Field(
         default=None, description="Agent ID the memory was saved under"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_either_name(cls, data: Any) -> Any:
+        return _mirror_metadata_and_tags(data)
 
 
 class CustomMemoryRetrieveResult(BaseModel):

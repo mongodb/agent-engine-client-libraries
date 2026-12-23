@@ -200,8 +200,8 @@ function describeType(v: unknown): string {
 /**
  * Backend that routes every operation through Atlas Agent Engine's secure path. Each
  * method delegates to `SecureToolWrapper.executeTool`, which sends the request
- * to the OE for policy approval and audit logging before it runs in the Tool
- * Pod.
+ * to the OE for policy approval and audit logging before it runs in the tool
+ * sandbox.
  */
 export class AgentEngineToolPodBackend implements SandboxBackendProtocolV2 {
   readonly id = "agent-engine-toolpod";
@@ -276,7 +276,7 @@ export class AgentEngineToolPodBackend implements SandboxBackendProtocolV2 {
   }
 
   /**
-   * Raw read is not backed by a dedicated wire handler; the Tool Pod exposes
+   * Raw read is not backed by a dedicated wire handler; the tool sandbox exposes
    * only line-oriented `filesystem_read`. We wrap its text content in a v2
    * FileData so binary-unaware callers still work. Genuine binary reads should
    * use `downloadFiles`, which carries raw bytes base64-encoded.
@@ -369,7 +369,7 @@ export class AgentEngineToolPodBackend implements SandboxBackendProtocolV2 {
   // ------------------------------------------------------------------
 
   /**
-   * Create a new file. The Tool Pod handler is create-only — it opens the path
+   * Create a new file. The tool sandbox handler is create-only — it opens the path
    * with `wx` and returns an already-exists error rather than overwriting — so
    * use {@link edit} to modify an existing file.
    */

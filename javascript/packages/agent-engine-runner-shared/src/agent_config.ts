@@ -57,9 +57,9 @@ export const AgentFeatureConfigSchema = z
     playground: z.boolean().nullable().default(null),
     /**
      * Whether the agent uses the deep-agent (deepagents) harness. Gates the
-     * Tool Pod's built-in filesystem + shell handler registration so tenants
+     * tool sandbox's built-in filesystem + shell handler registration so tenants
      * that don't run deep agents get no filesystem/shell surface on their
-     * Tool Pod. The key stays snake_case `deep_agent` because `agent.yaml` is
+     * tool sandbox. The key stays snake_case `deep_agent` because `agent.yaml` is
      * a cross-language artifact shared with the Python runtime and platform.
      */
     deep_agent: z.boolean().nullable().default(null),
@@ -87,7 +87,7 @@ export type FeatureName = keyof AgentFeatureConfig;
 /**
  * Return only the flags explicitly present in `agent.yaml` (omit unset /
  * `null` fields). Mirrors Python's `AgentFeatureConfig.explicit()` — used by
- * the AER's capability advertise to send OE only the flags the author
+ * the agent sandbox's capability advertise to send OE only the flags the author
  * actually set, before SDK-injected defaults (e.g. `owner_callback_fallback`)
  * are layered on top.
  */

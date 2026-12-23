@@ -115,6 +115,7 @@ from agent_engine_runner_shared.utils import (
     get_env_int,
     get_request_timeout,
     get_runtime_mode,
+    in_agent_sandbox,
     setup_logging,
 )
 
@@ -209,6 +210,7 @@ __all__ = [
     "get_env_int",
     "get_request_timeout",
     "get_runtime_mode",
+    "in_agent_sandbox",
     "setup_logging",
     # Metrics
     "Metrics",

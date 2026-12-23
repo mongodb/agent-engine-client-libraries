@@ -249,6 +249,7 @@
   * [filter\_thinking\_tokens](#agent_engine_runner_shared.utils.filter_thinking_tokens)
   * [RuntimeMode](#agent_engine_runner_shared.utils.RuntimeMode)
   * [get\_runtime\_mode](#agent_engine_runner_shared.utils.get_runtime_mode)
+  * [in\_agent\_sandbox](#agent_engine_runner_shared.utils.in_agent_sandbox)
   * [get\_env](#agent_engine_runner_shared.utils.get_env)
   * [get\_env\_int](#agent_engine_runner_shared.utils.get_env_int)
   * [get\_env\_float](#agent_engine_runner_shared.utils.get_env_float)
@@ -399,7 +400,7 @@ async def build_graph(agent_input: Any = None, ctx: Any = None) -> Any
 
 Build the graph for this invocation before ``get_agent``.
 
-The AER awaits this so a per-execution agent's builder -- which may do
+The agent sandbox awaits this so a per-execution agent's builder -- which may do
 its own async I/O -- runs off the build path. Returns ``None`` when the
 registered App declares no per-execution build (every global agent),
 which tells the caller to use the cached build path unchanged. A
@@ -416,7 +417,7 @@ def uses_per_invocation_build() -> bool
 Whether the registered App builds its graph per invocation.
 
 True only for an App that opted into ``load_strategy="per-execution"``.
-The Tool Pod reads this to decide whether a failed context-free
+The tool sandbox reads this to decide whether a failed context-free
 discovery build should keep the registrations the builder made before
 it raised, rather than discarding them.
 
@@ -658,11 +659,11 @@ Search semantic memories by query.
 
 ```python
 def save_custom(
-    memory_type: str,
-    content: str,
-    tags: Optional[Dict[str, Any]] = None,
-    contextual_metadata: Optional[Dict[str, Any]] = None
-) -> "CustomMemorySaveResult"
+        memory_type: str,
+        content: str,
+        metadata: Optional[Dict[str, Any]] = None,
+        contextual_metadata: Optional[Dict[str, Any]] = None,
+        tags: Optional[Dict[str, Any]] = None) -> "CustomMemorySaveResult"
 ```
 
 Save a memory of a declared custom type.
@@ -675,10 +676,12 @@ request to the project's memory server.
 #### retrieve\_custom
 
 ```python
-def retrieve_custom(memory_type: str,
-                    query: str,
-                    tags: Optional[Dict[str, Any]] = None,
-                    top_k: int = 10) -> "CustomMemoryRetrieveResult"
+def retrieve_custom(
+        memory_type: str,
+        query: str,
+        metadata_filter: Optional[Dict[str, Any]] = None,
+        top_k: int = 10,
+        tags: Optional[Dict[str, Any]] = None) -> "CustomMemoryRetrieveResult"
 ```
 
 Retrieve memories of a declared custom type by semantic query.
@@ -1066,7 +1069,7 @@ def a2a() -> Optional[Any]
 Get an AgentToAgent client for calling other agents.
 
 Lazily creates the client using the OE HTTP URL and A2A token
-from the current execution context. Returns None when not in AER mode
+from the current execution context. Returns None when not in agent sandbox mode
 or when the OE did not provide an A2A token.
 
 The client is cached per OE URL — if the URL changes between requests
@@ -1082,7 +1085,7 @@ def register_tool(name: str, func: Callable, metadata: Dict[str, Any]) -> None
 
 Register a raw tool function and its metadata.
 
-This stores the function for Tool Pod execution and the metadata
+This stores the function for tool sandbox execution and the metadata
 for routing decisions. It does NOT create any framework-specific
 tool objects — that is the responsibility of the framework SDK.
 
@@ -1122,10 +1125,10 @@ def register_query_plugin(plugin: Any) -> None
 
 Register the framework adapter's :class:`AERQueryPlugin`.
 
-Must be called before the AER server starts — i.e. during framework
+Must be called before the agent sandbox server starts — i.e. during framework
 ``App`` initialization, before :meth:`register_and_run`, while
 ``mode == RuntimeMode.AER``. Calling more than once replaces the
-previous registration. When no plugin is registered, the AER's
+previous registration. When no plugin is registered, the agent sandbox's
 ``/query/sessions*`` routes return 501.
 
 <a id="agent_engine_runner_shared.runtime.TenantRuntime.get_query_plugin"></a>
@@ -1137,7 +1140,7 @@ def get_query_plugin() -> Optional[Any]
 ```
 
 Return the registered :class:`AERQueryPlugin`, or ``None`` if
-none has been registered. Used by the AER routes to decide whether
+none has been registered. Used by the agent sandbox routes to decide whether
 to delegate (plugin present) or surface 501 (plugin absent).
 
 <a id="agent_engine_runner_shared.runtime.TenantRuntime.note_checkpoint_wire_workspace_id"></a>
@@ -1181,7 +1184,7 @@ def register_and_run(graph_builder: Optional[Callable] = None,
 Register the graph builder and start the runtime.
 
 Behavior depends on RUNNER_MODE:
-- aer: Stores graph builder, starts AER server
+- aer: Stores graph builder, starts the agent sandbox server
 - tool: Starts Tool server (no graph needed)
 
 **Arguments**:
@@ -1391,7 +1394,7 @@ holder for the same reason as ``_SessionFinishState``: emit() may run on a
 worker thread via ``asyncio.to_thread``, whose copied context shares this
 object reference while a ``ContextVar.set`` there would be invisible to
 the parent. No lock: the only write is the one-way ``failed = True``,
-atomic under the GIL. Mirrors the AER stream path's per-execution
+atomic under the GIL. Mirrors the agent sandbox stream path's per-execution
 owner-URL discard.
 
 <a id="agent_engine_runner_shared.context._SessionFinishState"></a>
@@ -1422,7 +1425,7 @@ def close() -> None
 ```
 
 Close the latch: nothing outside this run can finish anymore.
-Called from the AER's `finally` once the execute frame ends -
+Called from the agent sandbox's `finally` once the execute frame ends -
 keeps the lock private to the holder rather than making callers
 take it themselves.
 
@@ -1439,7 +1442,7 @@ Metadata the agent asked to have stamped on every turn recorded for
 the current run.
 
 A mutable holder for the same reason as ``_SessionFinishState``: agent
-code sets it from a copied context or a worker thread, and the AER frame
+code sets it from a copied context or a worker thread, and the agent sandbox frame
 and the durable Memory writer read it later. No lock: ``set`` swaps in a
 dict that is never mutated afterwards, so a reader sees one whole value.
 Deep copies both ways, because a value may hold an inner object the
@@ -1491,7 +1494,7 @@ a previous call in this run did
 
 #### UNAVAILABLE
 
-no execution context (local dev, tool pod)
+no execution context (local dev, tool sandbox)
 
 <a id="agent_engine_runner_shared.context.set_execution_context"></a>
 
@@ -1729,7 +1732,7 @@ def set_current_run_metadata(metadata: Dict[str, Any]) -> bool
 
 Stamp ``metadata`` on the turns recorded for the current run.
 
-Returns False where no run records turns (Tool Pod, Function, local dev),
+Returns False where no run records turns (tool sandbox, Function, local dev),
 so the caller can refuse instead of dropping the value silently.
 
 <a id="agent_engine_runner_shared.context.request_session_finish"></a>
@@ -1744,10 +1747,10 @@ Record that the agent considers this session finished.
 
 Mutates a holder shared with child contexts and worker threads on purpose:
 LangGraph nodes run in copied contexts, where a ContextVar.set is invisible
-to the AER frame that reads this at the end of the turn.
+to the agent sandbox frame that reads this at the end of the turn.
 
 `current_wrapper` is None for Tool/Function contexts (see server/tool.py) —
-only the AER holds the finish latch, so those contexts must also report
+only the agent sandbox holds the finish latch, so those contexts must also report
 UNAVAILABLE rather than a misleading success.
 
 <a id="agent_engine_runner_shared.context.is_session_finish_requested"></a>
@@ -1770,7 +1773,7 @@ def close_session_finish_latch() -> None
 
 Close the current execution's session-finish latch.
 
-Called from the AER's `finally` once the execute frame ends (covers the
+Called from the agent sandbox's `finally` once the execute frame ends (covers the
 success, error, policy-denied, and suspend paths alike - a finish
 requested from post-turn work on a failed run is equally unactionable).
 After this, request_session_finish() reports UNAVAILABLE instead of
@@ -1802,7 +1805,7 @@ def get_requested_suspend() -> Optional[Dict[str, Any]]
 ```
 
 Return the suspend payload this tool call requested via
-``SuspendPayload.to_json``, or None. The Tool Pod reads this after the tool
+``SuspendPayload.to_json``, or None. The tool sandbox reads this after the tool
 returns to decide whether to report ``status="suspend"``.
 
 <a id="agent_engine_runner_shared.context.local_suspend_request_context"></a>
@@ -1883,8 +1886,8 @@ Shared Pydantic models for Runner SDK components.
 
 These models define the API contracts between:
 - Orchestration Engine (OE)
-- Agent Execution Runtime (AER)
-- Tool Executor Pod
+- Agent sandbox
+- Tool sandbox
 
 <a id="agent_engine_runner_shared.models.ExecutionStatus"></a>
 
@@ -1931,7 +1934,7 @@ def to_json() -> str
 Serialize to the suspend wire marker, and record an out-of-band
 suspend request on the current execution frame.
 
-The Tool Pod honors suspend from that recorded signal — set only here,
+The tool sandbox honors suspend from that recorded signal — set only here,
 in the tool author's own code — not by sniffing tool-result content, so
 untrusted data a tool relays can no longer forge a HITL suspend. The
 marker string is still returned unchanged for wire/replay compatibility.
@@ -1961,7 +1964,7 @@ wrapping LangGraph-specific Interrupt objects. Any framework-specific
 state needed to resume (LangGraph checkpoint id, ADK function-call
 correlation, etc.) is carried opaquely in ``metadata``: the framework
 adapter writes it on suspend and reads it back from
-``RequestContext.metadata`` on resume. The AER reads none of the adapter's
+``RequestContext.metadata`` on resume. The agent sandbox reads none of the adapter's
 keys. It adds the run's metadata under the reserved key
 ``agent_engine_run_metadata`` on suspend and removes that key on resume
 before the adapter sees the state.
@@ -2008,7 +2011,7 @@ Response from invoking the agent (compatible with agent-runtime).
 class ExecuteRequest(BaseModel)
 ```
 
-Request to execute an agent in AER.
+Request to execute an agent in the agent sandbox.
 
 <a id="agent_engine_runner_shared.models.ToolExecuteRequest"></a>
 
@@ -2018,7 +2021,7 @@ Request to execute an agent in AER.
 class ToolExecuteRequest(BaseModel)
 ```
 
-Request to execute a tool (AER → OE for approval).
+Request to execute a tool (agent sandbox → OE for approval).
 
 <a id="agent_engine_runner_shared.models.ElicitationInfo"></a>
 
@@ -2081,7 +2084,7 @@ Response from OE for tool execution request.
 class ToolResultRequest(BaseModel)
 ```
 
-Report tool execution result (AER → OE).
+Report tool execution result (agent sandbox → OE).
 
 <a id="agent_engine_runner_shared.models.ToolAuthorization"></a>
 
@@ -2101,7 +2104,7 @@ Delegated credential injected by OE for tool execution.
 class ToolPodExecuteRequest(BaseModel)
 ```
 
-Request to execute a tool in a Tool Pod.
+Request to execute a tool in a tool sandbox.
 
 <a id="agent_engine_runner_shared.models.ToolPodExecuteRequest.validate_argument_size"></a>
 
@@ -2113,7 +2116,7 @@ Request to execute a tool in a Tool Pod.
 def validate_argument_size(cls, arguments: Dict[str, Any]) -> Dict[str, Any]
 ```
 
-Bound the JSON payload every Tool Pod callable can receive.
+Bound the JSON payload every tool sandbox callable can receive.
 
 <a id="agent_engine_runner_shared.models.ToolPodAuthOutcome"></a>
 
@@ -2133,7 +2136,7 @@ Report that the delegated credential, not the tool, caused the failure.
 class ToolPodExecuteResponse(BaseModel)
 ```
 
-Response from Tool Pod execution.
+Response from tool sandbox execution.
 
 <a id="agent_engine_runner_shared.models.GuardrailRuntimeStage"></a>
 
@@ -2143,7 +2146,7 @@ Response from Tool Pod execution.
 class GuardrailRuntimeStage(str, Enum)
 ```
 
-Runtime stage where OE is asking the Tool Pod to evaluate guardrails.
+Runtime stage where OE is asking the tool sandbox to evaluate guardrails.
 
 <a id="agent_engine_runner_shared.models.GuardrailCheckDecision"></a>
 
@@ -2153,7 +2156,7 @@ Runtime stage where OE is asking the Tool Pod to evaluate guardrails.
 class GuardrailCheckDecision(str, Enum)
 ```
 
-Decision returned by the Tool Pod guardrails evaluator.
+Decision returned by the tool sandbox guardrails evaluator.
 
 <a id="agent_engine_runner_shared.models.GuardrailRuntimePolicy"></a>
 
@@ -2163,7 +2166,7 @@ Decision returned by the Tool Pod guardrails evaluator.
 class GuardrailRuntimePolicy(BaseModel)
 ```
 
-OE-selected guardrail policy sent to the Tool Pod for evaluation.
+OE-selected guardrail policy sent to the tool sandbox for evaluation.
 
 <a id="agent_engine_runner_shared.models.GuardrailCheckInput"></a>
 
@@ -2193,7 +2196,7 @@ Execution context for a guardrail check.
 class GuardrailCheckRequest(BaseModel)
 ```
 
-Request from OE to Tool Pod to evaluate selected guardrail policies.
+Request from OE to the tool sandbox to evaluate selected guardrail policies.
 
 <a id="agent_engine_runner_shared.models.GuardrailCheckEvidence"></a>
 
@@ -2213,7 +2216,7 @@ Evidence explaining why a guardrail policy triggered.
 class GuardrailCheckResponse(BaseModel)
 ```
 
-Decision returned by the Tool Pod guardrails evaluator.
+Decision returned by the tool sandbox guardrails evaluator.
 
 <a id="agent_engine_runner_shared.models.InvokeLLMRequestArguments"></a>
 
@@ -2223,7 +2226,7 @@ Decision returned by the Tool Pod guardrails evaluator.
 class InvokeLLMRequestArguments(BaseModel)
 ```
 
-Typed invoke_llm arguments forwarded through OE and tool pods.
+Typed invoke_llm arguments forwarded through OE and tool sandboxes.
 
 <a id="agent_engine_runner_shared.models.LLMPodInvokeRequest"></a>
 
@@ -2233,7 +2236,7 @@ Typed invoke_llm arguments forwarded through OE and tool pods.
 class LLMPodInvokeRequest(BaseModel)
 ```
 
-Request to invoke LLM on a tool executor pod.
+Request to invoke LLM on the tool sandbox.
 
 <a id="agent_engine_runner_shared.models.coerce_token_usage"></a>
 
@@ -2277,7 +2280,7 @@ def add_token_usage(existing: Optional[LLMTokenUsage],
 
 Sum LangChain-style additive usage deltas into a cumulative snapshot.
 
-Missing components count as 0. Tool-pod snapshot merge must not use
+Missing components count as 0. Tool sandbox snapshot merge must not use
 this helper — OpenAI-style last-chunk snapshots would double-count.
 Adapters should call ``accumulate_stream_usage`` so cumulative
 per-chunk snapshots are not added.
@@ -2373,7 +2376,7 @@ Convert the normalized runner result to sdk-core's response shape.
 class LLMPodInvokeResponse(BaseModel)
 ```
 
-Response from LLM invocation on a tool executor pod.
+Response from LLM invocation on the tool sandbox.
 
 <a id="agent_engine_runner_shared.models.LLMPodStreamEvent"></a>
 
@@ -2383,7 +2386,7 @@ Response from LLM invocation on a tool executor pod.
 class LLMPodStreamEvent(BaseModel)
 ```
 
-SSE event emitted by a tool pod during invoke_llm streaming.
+SSE event emitted by a tool sandbox during invoke_llm streaming.
 
 <a id="agent_engine_runner_shared.models.ExecutorCallbackRequest"></a>
 
@@ -2393,7 +2396,7 @@ SSE event emitted by a tool pod during invoke_llm streaming.
 class ExecutorCallbackRequest(BaseModel)
 ```
 
-Callback from AER to OE when execution completes or suspends.
+Callback from the agent sandbox to OE when execution completes or suspends.
 
 <a id="agent_engine_runner_shared.models.HumanReviewData"></a>
 
@@ -2543,7 +2546,7 @@ Definition of a registered tool.
 class AERExecuteResponse(BaseModel)
 ```
 
-Response from AER /execute endpoint.
+Response from the agent sandbox /execute endpoint.
 
 Returned on normal completion, HITL suspension, or cancellation of the
 handler task by a drain/teardown.
@@ -2572,9 +2575,9 @@ Used for real-time streaming of agent responses via SSE or gRPC.
 
 emit / emit_step — send a mid-execution chunk from within a tool function.
 
-Tool functions running inside a Tool Pod call these to stream events to the
+Tool functions running inside a tool sandbox call these to stream events to the
 client while the tool is still executing. Both execution_id and oe_url are
-injected into Python contextvars by the Tool Pod server before the tool runs.
+injected into Python contextvars by the tool sandbox server before the tool runs.
 
 The call is best-effort: network errors are logged and swallowed so a failed
 chunk emit never aborts the tool.
@@ -2638,7 +2641,7 @@ return parse(html)
 Runtime-transparent custom-event emission across Atlas Agent Engine runtimes.
 
 Authors call :func:`emit_custom_event` without knowing which runtime is
-hosting the code (AER agent process vs Tool Pod). The active runtime installs
+hosting the code (agent sandbox vs tool sandbox). The active runtime installs
 exactly one :class:`CustomEventTransport` before invoking tenant code; the
 helper dispatches to that transport.
 
@@ -2646,9 +2649,9 @@ Atlas Agent Engine transports an opaque author-final JSON object as ``custom_eve
 It does not interpret keys — customers who need a shaped vocabulary (e.g.
 Holly ``{event, data}``) build that object in their own helper.
 
-Framework adapters (e.g. LangGraph in ``agent-engine-sdk-langgraph``) own how AER
-delivers events. This package only owns the author API, the install/dispatch
-hook, and the Tool Pod OE HTTP transport.
+Framework adapters (e.g. LangGraph in ``agent-engine-sdk-langgraph``) own how the
+agent sandbox delivers events. This package only owns the author API, the install/dispatch
+hook, and the tool sandbox OE HTTP transport.
 
 <a id="agent_engine_runner_shared.custom_events.CustomEventTransport"></a>
 
@@ -2661,9 +2664,9 @@ class CustomEventTransport(Protocol)
 
 Request-scoped delivery path for author custom events.
 
-The hosting runtime installs one transport per invocation. Tool Pods use
-:class:`OEHTTPCustomEventTransport`; AER framework adapters install their
-own implementation.
+The hosting runtime installs one transport per invocation. Tool sandboxes use
+:class:`OEHTTPCustomEventTransport`; agent sandbox framework adapters install
+their own implementation.
 
 <a id="agent_engine_runner_shared.custom_events.CustomEventTransport.emit_sync"></a>
 
@@ -2744,7 +2747,7 @@ def emit_custom_event_sync(payload: Mapping[str, Any]) -> None
 Emit an author-final JSON object from synchronous tenant code.
 
 Use :func:`emit_custom_event` from asynchronous code. This synchronous
-sibling is intended for ordinary synchronous Tool Pod handlers and
+sibling is intended for ordinary synchronous tool sandbox handlers and
 synchronous LangGraph nodes.
 
 <a id="agent_engine_runner_shared.custom_events.emit_custom_event"></a>
@@ -2772,7 +2775,7 @@ no transport is installed (outside an execution context).
 class OEHTTPCustomEventTransport()
 ```
 
-Tool Pod transport: POST final ``custom_event`` chunks to OE.
+Tool sandbox transport: POST final ``custom_event`` chunks to OE.
 
 Delivery is awaited with a bounded timeout and is non-fatal: delivery
 failures are logged and swallowed so a progress event cannot fail the tool.
@@ -2787,8 +2790,8 @@ class FeatureOffCustomEventTransport()
 
 Fail closed when ``use_custom_parser`` is disabled.
 
-Runtime-neutral rejecting transport shared by AER streaming (when Atlas Agent Engine
-does not subscribe to LangGraph ``custom``) and the Tool Pod (when OE POSTs
+Runtime-neutral rejecting transport shared by agent sandbox streaming (when Atlas Agent Engine
+does not subscribe to LangGraph ``custom``) and the tool sandbox (when OE POSTs
 would otherwise succeed while Gateway strips client delivery). Authors
 must not observe a successful emit when the workspace cannot deliver custom
 events to clients.
@@ -2802,7 +2805,7 @@ def install_tool_custom_event_transport(
         *, enabled: bool = True) -> Token[Optional[CustomEventTransport]]
 ```
 
-Install the Tool Pod custom-event transport; return reset token.
+Install the tool sandbox custom-event transport; return reset token.
 
 When ``enabled`` is false (workspace does not have ``use_custom_parser``),
 install a rejecting transport so emit fails closed instead of POSTing an
@@ -3129,10 +3132,10 @@ the developer to debug governance instead of their tool.
 class OperationalStepAllocator()
 ```
 
-Process-local operational step_number mint for one AER execution.
+Process-local operational step_number mint for one agent sandbox execution.
 
 Shared by SecureToolWrapper and SecureLLMProxy so parallel tools and LLM
-calls cannot collide under a single AER. Not a multi-OE authority.
+calls cannot collide under a single agent sandbox. Not a multi-OE authority.
 
 <a id="agent_engine_runner_shared.secure_wrapper.OperationalStepAllocator.allocation_count"></a>
 
@@ -3197,7 +3200,7 @@ Raised when an LLM invocation fails after OE approval.
 provider failed; omit it for relay, truncation, or guardrail plumbing that
 uses this same exception type.
 
-``error_code`` is the machine-readable classification the tool pod stamped
+``error_code`` is the machine-readable classification the tool sandbox stamped
 on the failure (e.g. a provider credential rejection), when it did. It
 travels to the OE/UI on the ERROR chunk metadata instead of the generic
 invocation code so consumers can classify without string-matching prose.
@@ -3444,7 +3447,7 @@ Its consent answer never becomes a tool result or Memory content.
   coerces the sentinel immediately. On the durable workflow route
   the sentinel is recorded as a reserved wire marker (replay needs
   JSON) and restored on the caller's side of the replay boundary.
-- `is_local` - Whether OE should return the approved call to this AER.
+- `is_local` - Whether OE should return the approved call to this agent sandbox.
 - `local_executor` - Callback that invokes the registered tool on the
   current framework stack. Required for local tools.
 - `on_unknown_outcome` - What a retry does when the runner was lost while
@@ -3504,7 +3507,7 @@ to be built before execution context exists.
 - `tool_name` - Name of the tool
 - `allow_direct` - Whether to allow direct execution when wrapper is missing
 - `metadata` - Optional execution metadata to send to OE
-- `is_local` - Whether to execute the approved tool on the current AER stack
+- `is_local` - Whether to execute the approved tool on the current agent sandbox stack
 - `response_format` - The wire format the caller's StructuredTool is built
   with. See ``_coerce_content_and_artifact``.
 - `tool_declared_format` - The tool author's own original format, used only
@@ -3989,6 +3992,24 @@ Get the current runtime mode from environment variable.
 **Raises**:
 
 - `ValueError` - If RUNNER_MODE is not set or is not a valid mode.
+
+<a id="agent_engine_runner_shared.utils.in_agent_sandbox"></a>
+
+#### in\_agent\_sandbox
+
+```python
+def in_agent_sandbox() -> bool
+```
+
+Return whether this process runs in the agent sandbox.
+
+Model calls made through the SDK run in the tool sandbox, so an agent can
+give the provider key to the tool sandbox only. Code that builds an LLM
+client runs in both sandboxes; it can use this to skip its missing-key
+check here and keep that check everywhere else.
+
+Returns False when RUNNER_MODE is unset or unknown, as in a plain local run
+outside the runtime, so a missing key still fails there.
 
 <a id="agent_engine_runner_shared.utils.get_env"></a>
 

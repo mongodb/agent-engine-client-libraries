@@ -22,12 +22,13 @@ def _runtime_with_engine(engine) -> TenantRuntime:
 def test_save_custom_delegates() -> None:
     engine = Mock()
     rt = _runtime_with_engine(engine)
-    rt.save_custom("tickets", "c", tags={"queue": "billing"})
+    rt.save_custom("tickets", "c", metadata={"queue": "billing"})
     engine.create_custom.assert_called_once_with(
         memory_type="tickets",
         content="c",
-        tags={"queue": "billing"},
+        metadata={"queue": "billing"},
         contextual_metadata=None,
+        tags=None,
     )
 
 
@@ -38,8 +39,9 @@ def test_retrieve_custom_delegates() -> None:
     engine.retrieve_custom.assert_called_once_with(
         memory_type="tickets",
         query="q",
-        tags=None,
+        metadata_filter=None,
         top_k=5,
+        tags=None,
     )
 
 

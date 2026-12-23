@@ -763,6 +763,11 @@ class AERServer(BaseServer):
         # engine may dispatch with stream_journal_enabled. Inert until the
         # engine stamps it.
         features.setdefault("stream_journal", True)
+        # SDK-injected and forced: this runner presents its per-turn execution
+        # token on every callback, so the engine may reject callbacks for this
+        # boot that arrive without a valid token. It is a fact about the runner
+        # code, never an agent.yaml choice.
+        features["execution_token"] = True
         payload = {
             "workspace_id": workspace_id,
             "org_id": org_id,
@@ -1136,6 +1141,9 @@ class AERServer(BaseServer):
         carrier = dict(headers.items())
         parent_context = TraceContextTextMapPropagator().extract(carrier=carrier)
         tracer = get_tracer("agent-engine-runner-shared.aer")
+        # This span starts before the execution context is set, so it carries
+        # the run's identity itself; trace reads drop spans without it.
+        session_id = _resolve_invocation_params(request).session_id
         # This span is the outermost step of an invocation, so it declares AGENT
         # rather than leaving a backend to fall back on the span name.
         # The scope is attached first so nested platform calls can tell a root
@@ -1145,7 +1153,12 @@ class AERServer(BaseServer):
             with tracer.start_as_current_span(
                 "aer.execute",
                 context=parent_context,
-                attributes={OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKind.AGENT.value},
+                attributes={
+                    OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKind.AGENT.value,
+                    "execution.id": request.execution_id,
+                    "session.id": session_id,
+                    "thread.id": session_id,
+                },
             ):
                 return await self._handle_execute(request)
 

@@ -22,7 +22,10 @@ export type {
   OnUnknownOutcome,
   SessionFinishStatus,
 } from "@mongodb-js/agent-engine-runner-shared";
-export { getCallAbortSignal } from "@mongodb-js/agent-engine-runner-shared";
+export {
+  getCallAbortSignal,
+  inAgentSandbox,
+} from "@mongodb-js/agent-engine-runner-shared";
 export { withCallInterruptSupport } from "./call_interrupt.js";
 export {
   createAgentEngineDeepAgent,

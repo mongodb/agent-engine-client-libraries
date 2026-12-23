@@ -3,8 +3,8 @@
  *
  * Defines the API contracts between:
  * - Orchestration Engine (OE)
- * - Agent Execution Runtime (AER)
- * - Tool Executor Pod
+ * - Agent sandbox
+ * - Tool sandbox
  *
  * Each Pydantic model in `agent_engine_runner_shared/models.py` maps to:
  *  - a Zod schema (`FooSchema`) for runtime validation, and
@@ -92,7 +92,7 @@ export type SuspendPayload = z.infer<typeof SuspendPayloadSchema>;
  * Serialize a SuspendPayload to the suspend wire marker, and record an
  * out-of-band suspend request on the current execution frame.
  *
- * The Tool Pod honors suspend from that recorded signal — set only here, in
+ * The tool sandbox honors suspend from that recorded signal — set only here, in
  * the tool author's own code — not by sniffing tool-result content, so
  * untrusted data a tool relays can no longer forge a HITL suspend. The marker
  * string is still returned unchanged for wire/replay compatibility.
@@ -113,7 +113,7 @@ export function suspendPayloadToJson(payload: SuspendPayload): string {
  * Contains the suspend payload directly (framework-agnostic) rather than
  * wrapping framework-specific Interrupt objects. Any framework-specific
  * state needed to resume (LangGraph checkpoint id, ADK function-call
- * correlation, etc.) is carried opaquely in `metadata` — the AER never
+ * correlation, etc.) is carried opaquely in `metadata` — the agent sandbox never
  * inspects it; the framework adapter writes it on suspend and reads it back
  * from `RequestContext.metadata` on resume.
  */
@@ -171,7 +171,7 @@ export const InvokeRequestSchema = z.object({
   /** Project ID for project-level scoping. */
   project_id: z.string().optional(),
   // Per-agent AER routing
-  /** AER HTTP endpoint for this agent; overrides default AER_URL. */
+  /** The agent sandbox HTTP endpoint for this agent; overrides default AER_URL. */
   aer_url: z.string().optional(),
   /** Tool HTTP endpoint for this agent; overrides default TOOL_URL. */
   tool_url: z.string().optional(),
@@ -205,16 +205,16 @@ export type InvokeResponse = z.infer<typeof InvokeResponseSchema>;
 // Execute Request (OE → AER)
 // =============================================================================
 
-/** Request to execute an agent in AER. */
+/** Request to execute an agent in the agent sandbox. */
 export const ExecuteRequestSchema = z.object({
   platform_trace_id: z.string().nullable().optional(),
   /** Unique execution identifier. */
   execution_id: z.string(),
   /**
    * User message. Defaults to empty. Promotion of `payload.message` into an
-   * empty top-level message happens in the AER (`resolveInvocationParams`),
+   * empty top-level message happens in the agent sandbox (`resolveInvocationParams`),
    * NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it
-   * out of the model lets the AER reject a message supplied in both places
+   * out of the model lets the agent sandbox reject a message supplied in both places
    * as a clean 400 instead of a 422 that would echo the payload into logs.
    */
   message: z.string().default(""),
@@ -241,7 +241,7 @@ export const ExecuteRequestSchema = z.object({
   org_id: z.string().optional(),
   /** User ID for personalization. */
   user_id: z.string().optional(),
-  /** Session ID; the AER adapter uses this as the LangGraph thread_id. */
+  /** Session ID; the agent sandbox adapter uses this as the LangGraph thread_id. */
   session_id: z.string().optional(),
   /** Workspace identifier for cost tracking. */
   workspace_id: z.string().optional(),
@@ -290,7 +290,7 @@ export const ExecuteRequestSchema = z.object({
   /**
    * Per-turn Orchestration Engine credential. The runner presents it on its
    * callbacks to that engine and nowhere else. Absent from an engine that
-   * mints none. The AER deletes it from the parsed request as soon as it has
+   * mints none. The agent sandbox deletes it from the parsed request as soon as it has
    * read it, because the request is copied into logs and onward calls.
    */
   execution_token: z.string().nullish(),
@@ -302,7 +302,7 @@ export type ExecuteRequest = z.infer<typeof ExecuteRequestSchema>;
 // =============================================================================
 
 /**
- * Request to execute a tool (AER → OE for approval).
+ * Request to execute a tool (agent sandbox → OE for approval).
  */
 export const ToolExecuteRequestSchema = z.object({
   /** Execution identifier. */
@@ -317,7 +317,7 @@ export const ToolExecuteRequestSchema = z.object({
   tool_call_id: z.string().optional(),
   /** Explicit observability kind. */
   kind: z.string().optional(),
-  /** Whether OE should return the approved call to the current AER stack. */
+  /** Whether OE should return the approved call to the current agent sandbox stack. */
   is_local: z.boolean().default(true),
   /** Top-level tool argument names to redact from execution logs. */
   redact_fields: z.array(z.string()).default([]),
@@ -446,7 +446,7 @@ export const ToolExecuteResponseSchema = z.preprocess((data) => {
 export type ToolExecuteResponse = z.infer<typeof ToolExecuteResponseSchema>;
 
 /**
- * Report tool execution result (AER → OE).
+ * Report tool execution result (agent sandbox → OE).
  */
 export const ToolResultRequestSchema = z.object({
   /** Execution identifier. */
@@ -531,7 +531,7 @@ export const ToolAuthorizationSchema = z.object({
 });
 export type ToolAuthorization = z.infer<typeof ToolAuthorizationSchema>;
 
-/** Request to execute a tool in a Tool Pod. */
+/** Request to execute a tool in a tool sandbox. */
 export const ToolPodExecuteRequestSchema = z.object({
   platform_trace_id: z.string().nullable().optional(),
   /** Execution identifier. */
@@ -565,6 +565,12 @@ export const ToolPodExecuteRequestSchema = z.object({
   /** Caller-provided custom headers. */
   custom_headers: z.record(z.string(), z.string()).optional(),
   /**
+   * Tool-scope Orchestration Engine credential for this dispatch. The pod
+   * presents it on callbacks to that engine and nowhere else. The server
+   * deletes it before user code runs. Absent from an engine that mints none.
+   */
+  execution_token: z.string().nullish(),
+  /**
    * Opaque caller-provided invocation payload, forwarded so tools can read it
    * via `getCurrentPayload()`.
    */
@@ -587,7 +593,7 @@ export const ToolPodAuthOutcomeSchema = z.object({
 });
 export type ToolPodAuthOutcome = z.infer<typeof ToolPodAuthOutcomeSchema>;
 
-/** Response from Tool Pod execution. */
+/** Response from tool sandbox execution. */
 export const ToolPodExecuteResponseSchema = z.object({
   /** Execution status: success, error. */
   status: z.string(),
@@ -620,7 +626,7 @@ export type ToolPodExecuteResponse = z.infer<
 // Guardrails Runtime Check (OE → ToolPod)
 // =============================================================================
 
-/** Runtime stage where OE is asking the Tool Pod to evaluate guardrails. */
+/** Runtime stage where OE is asking the tool sandbox to evaluate guardrails. */
 export const GuardrailRuntimeStageSchema = z.enum([
   "llm_input",
   "llm_output",
@@ -635,7 +641,7 @@ export const GuardrailRuntimeStage = {
   TOOL_OUTPUT: "tool_output",
 } as const;
 
-/** Decision returned by the Tool Pod guardrails evaluator. */
+/** Decision returned by the tool sandbox guardrails evaluator. */
 export const GuardrailCheckDecisionSchema = z.enum([
   "allow",
   "block",
@@ -654,7 +660,7 @@ export const GuardrailCheckDecision = {
   LOG_ONLY: "log_only",
 } as const;
 
-/** OE-selected guardrail policy sent to the Tool Pod for evaluation. */
+/** OE-selected guardrail policy sent to the tool sandbox for evaluation. */
 export const GuardrailRuntimePolicySchema = z.object({
   /** Guardrail policy identifier. */
   id: z.string(),
@@ -755,7 +761,7 @@ export const GuardrailCheckContextSchema = z.object({
 });
 export type GuardrailCheckContext = z.infer<typeof GuardrailCheckContextSchema>;
 
-/** Request from OE to Tool Pod to evaluate selected guardrail policies. */
+/** Request from OE to the tool sandbox to evaluate selected guardrail policies. */
 export const GuardrailCheckRequestSchema = z.object({
   /** Execution identifier. */
   execution_id: z.string(),
@@ -783,7 +789,7 @@ export type GuardrailCheckEvidence = z.infer<
   typeof GuardrailCheckEvidenceSchema
 >;
 
-/** Decision returned by the Tool Pod guardrails evaluator. */
+/** Decision returned by the tool sandbox guardrails evaluator. */
 export const GuardrailCheckResponseSchema = z.object({
   /** Guardrails decision. */
   decision: GuardrailCheckDecisionSchema,
@@ -809,7 +815,7 @@ export type GuardrailCheckResponse = z.infer<
 // =============================================================================
 
 /**
- * Typed invoke_llm arguments forwarded through OE and tool pods.
+ * Typed invoke_llm arguments forwarded through OE and tool sandboxes.
  *
  * Python uses Pydantic aliases:
  *   - validation alias `stop` ↔ `stop_sequences`, serialization alias `stop`
@@ -845,7 +851,7 @@ export const InvokeLLMRequestArgumentsSchema = z.preprocess(
     messages: z.array(MessageSchema),
     /**
      * Stable identifier for the LLM instance registered via
-     * `app.llm({ llmId })`; the tool pod resolves this id against its
+     * `app.llm({ llmId })`; the tool sandbox resolves this id against its
      * named-LLM registry. Unnamed `app.llm()` calls register under the
      * sentinel id `"__default__"`. Defaults to `"__default__"` for backward
      * compatibility with callers that omit this field.
@@ -856,7 +862,7 @@ export const InvokeLLMRequestArgumentsSchema = z.preprocess(
     /** Serialized tool schemas for bind_tools. */
     tools: z.array(LLMToolSchemaValidator).optional(),
     /**
-     * Forced tool selection forwarded to the tool pod's bind_tools call
+     * Forced tool selection forwarded to the tool sandbox's bind_tools call
      * (e.g. a function name from withStructuredOutput). LangChain translates
      * the value against the bound tools.
      */
@@ -877,7 +883,7 @@ export type InvokeLLMRequestArguments = z.infer<
  *  - `stop_sequences` → `stop` (Pydantic `serialization_alias="stop"`), and
  *  - each Message is dumped camel→snake via `serializeMessage`.
  *
- * Use this when sending to a Python consumer (OE / Tool Pod) that expects the
+ * Use this when sending to a Python consumer (OE / tool sandbox) that expects the
  * snake_case wire fields.
  */
 export function serializeInvokeLLMRequestArguments(
@@ -891,7 +897,7 @@ export function serializeInvokeLLMRequestArguments(
 }
 
 /**
- * Request to invoke LLM on a tool executor pod.
+ * Request to invoke LLM on the tool sandbox.
  *
  * Python pre-validator `_normalize_flat_payload`: if `arguments` is
  * missing but `execution_id` is present, treat the remaining keys as
@@ -1434,7 +1440,7 @@ export const LLMResultSchema = z.looseObject({
 });
 
 /**
- * Response from LLM invocation on a tool executor pod.
+ * Response from LLM invocation on the tool sandbox.
  *
  * Python `_sync_usage_with_result` is a model_validator that mutates
  * `result.usage` ↔ `usage`. TS `LLMResponse.usage` is readonly, so
@@ -1496,7 +1502,7 @@ export function normalizeLLMPodInvokeResponse(
   return { ...resp, result: nextResult, usage: nextUsage };
 }
 
-/** SSE event emitted by a tool pod during invoke_llm streaming. */
+/** SSE event emitted by a tool sandbox during invoke_llm streaming. */
 export const LLMPodStreamEventSchema = z.object({
   /** Generated text delta. */
   content: z.string().optional(),
@@ -1537,7 +1543,7 @@ export type LLMPodStreamEvent = z.infer<typeof LLMPodStreamEventSchema>;
 // Executor Callback (AER → OE)
 // =============================================================================
 
-/** Callback from AER to OE when execution completes or suspends. */
+/** Callback from the agent sandbox to OE when execution completes or suspends. */
 export const ExecutorCallbackRequestSchema = z.object({
   /** Originating durable attempt returned by StartAttempt. */
   attempt_id: z.string().min(1).optional(),
@@ -1666,7 +1672,7 @@ export const ExecutionSchema = z.object({
   /** Project ID for project-level scoping. */
   project_id: z.string().optional(),
   // Per-agent AER routing
-  /** AER HTTP endpoint for this agent; overrides default AER_URL. */
+  /** The agent sandbox HTTP endpoint for this agent; overrides default AER_URL. */
   aer_url: z.string().optional(),
   /** Tool HTTP endpoint for this agent; overrides default TOOL_URL. */
   tool_url: z.string().optional(),
@@ -1857,7 +1863,7 @@ export type ToolDefinition = z.infer<typeof ToolDefinitionSchema>;
 // =============================================================================
 
 /**
- * Response from AER /execute endpoint.
+ * Response from the agent sandbox /execute endpoint.
  *
  * Returned on normal completion, HITL suspension, or cancellation of the
  * handler by a drain/teardown.
@@ -1876,7 +1882,7 @@ export type AERExecuteResponse = z.infer<typeof AERExecuteResponseSchema>;
 export const ToolsListResponseSchema = z.object({
   /** Registered tool definitions with name and metadata. */
   tools: z.array(z.record(z.string(), z.unknown())),
-  /** Number of registered tools (included by Tool Pod). */
+  /** Number of registered tools (included by the tool sandbox). */
   count: z.number().int().optional(),
 });
 export type ToolsListResponse = z.infer<typeof ToolsListResponseSchema>;

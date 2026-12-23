@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
 
+from agent_engine_runner_shared.a2a_headers import without_a2a_headers
 from agent_engine_runner_shared.error_reporting import redact_text
 
 if TYPE_CHECKING:
@@ -71,7 +72,7 @@ class OwnerUrlFailureState:
     worker thread via ``asyncio.to_thread``, whose copied context shares this
     object reference while a ``ContextVar.set`` there would be invisible to
     the parent. No lock: the only write is the one-way ``failed = True``,
-    atomic under the GIL. Mirrors the AER stream path's per-execution
+    atomic under the GIL. Mirrors the agent sandbox stream path's per-execution
     owner-URL discard."""
 
     failed: bool = False
@@ -125,7 +126,7 @@ class _SessionFinishState:
 
     def close(self) -> None:
         """Close the latch: nothing outside this run can finish anymore.
-        Called from the AER's `finally` once the execute frame ends -
+        Called from the agent sandbox's `finally` once the execute frame ends -
         keeps the lock private to the holder rather than making callers
         take it themselves."""
         with self.lock:
@@ -166,7 +167,7 @@ class RunMetadataState:
     the current run.
 
     A mutable holder for the same reason as ``_SessionFinishState``: agent
-    code sets it from a copied context or a worker thread, and the AER frame
+    code sets it from a copied context or a worker thread, and the agent sandbox frame
     and the durable Memory writer read it later. No lock: ``set`` swaps in a
     dict that is never mutated afterwards, so a reader sees one whole value.
     Deep copies both ways, because a value may hold an inner object the
@@ -196,7 +197,7 @@ class SessionFinishStatus(str, Enum):
 
     REQUESTED = "requested"  # this call recorded the request
     ALREADY_REQUESTED = "already_requested"  # a previous call in this run did
-    UNAVAILABLE = "unavailable"  # no execution context (local dev, tool pod)
+    UNAVAILABLE = "unavailable"  # no execution context (local dev, tool sandbox)
 
 
 ContextTokens = Tuple[
@@ -425,8 +426,7 @@ def get_current_custom_headers() -> Dict[str, str]:
     code that needs the full set (e.g. the A2A client) should call
     :func:`get_all_custom_headers` instead.
     """
-    headers = current_custom_headers.get() or {}
-    return {k: v for k, v in headers.items() if not k.startswith("a2a-")}
+    return without_a2a_headers(current_custom_headers.get()) or {}
 
 
 def get_all_custom_headers() -> Dict[str, str]:
@@ -452,7 +452,7 @@ def get_current_payload() -> Dict[str, Any]:
 def set_current_run_metadata(metadata: Dict[str, Any]) -> bool:
     """Stamp ``metadata`` on the turns recorded for the current run.
 
-    Returns False where no run records turns (Tool Pod, Function, local dev),
+    Returns False where no run records turns (tool sandbox, Function, local dev),
     so the caller can refuse instead of dropping the value silently.
     """
     state = current_run_metadata.get()
@@ -467,10 +467,10 @@ def request_session_finish() -> SessionFinishStatus:
 
     Mutates a holder shared with child contexts and worker threads on purpose:
     LangGraph nodes run in copied contexts, where a ContextVar.set is invisible
-    to the AER frame that reads this at the end of the turn.
+    to the agent sandbox frame that reads this at the end of the turn.
 
     `current_wrapper` is None for Tool/Function contexts (see server/tool.py) —
-    only the AER holds the finish latch, so those contexts must also report
+    only the agent sandbox holds the finish latch, so those contexts must also report
     UNAVAILABLE rather than a misleading success.
     """
     state = current_session_finish.get()
@@ -501,7 +501,7 @@ def is_session_finish_requested() -> bool:
 def close_session_finish_latch() -> None:
     """Close the current execution's session-finish latch.
 
-    Called from the AER's `finally` once the execute frame ends (covers the
+    Called from the agent sandbox's `finally` once the execute frame ends (covers the
     success, error, policy-denied, and suspend paths alike - a finish
     requested from post-turn work on a failed run is equally unactionable).
     After this, request_session_finish() reports UNAVAILABLE instead of
@@ -529,7 +529,7 @@ def record_suspend_request(payload: Dict[str, Any]) -> None:
 
 def get_requested_suspend() -> Optional[Dict[str, Any]]:
     """Return the suspend payload this tool call requested via
-    ``SuspendPayload.to_json``, or None. The Tool Pod reads this after the tool
+    ``SuspendPayload.to_json``, or None. The tool sandbox reads this after the tool
     returns to decide whether to report ``status="suspend"``."""
     state = current_suspend_request.get()
     return state.payload if state is not None else None

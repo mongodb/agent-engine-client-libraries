@@ -704,20 +704,19 @@ Create or update a procedural memory.
 #### save
 
 ```python
-def save(
-    memory_type: str,
-    content: str,
-    *,
-    tags: Mapping[str, Any] | None = None,
-    contextual_metadata: dict[str, Any] | None = None
-) -> CustomMemorySaveResult
+def save(memory_type: str,
+         content: str,
+         *,
+         metadata: Mapping[str, Any] | None = None,
+         contextual_metadata: dict[str, Any] | None = None,
+         tags: Mapping[str, Any] | None = None) -> CustomMemorySaveResult
 ```
 
 Save a memory of a declared custom type.
 
 The platform stamps identity (org, project, user) and enforces the
-type's declared tag schema; this method validates only tag syntax
-client-side so mistakes fail fast with server-matching messages.
+type's declared metadata keys; this method validates only metadata
+syntax client-side so mistakes fail fast with server-matching messages.
 
 **Arguments**:
 
@@ -725,52 +724,65 @@ client-side so mistakes fail fast with server-matching messages.
   configuration. Built-in types (semantic, episodic, taxonomic,
   procedural) are rejected — use their dedicated methods.
 - `content` - The content to store and embed.
-- `tags` - Declared tag keys with scalar values. Dotted keys
+- `metadata` - Declared metadata keys with scalar values. Dotted keys
   ("profile.location") and one-level nested mappings are
   equivalent.
 - `contextual_metadata` - Arbitrary additional context; stored as-is,
   never filterable.
+- `tags` - Deprecated name of ``metadata``. It emits a
+  ``DeprecationWarning`` and is sent to the platform unchanged.
 
 
 **Raises**:
 
-- `MemoryClientError` - If the type name is built-in/empty or a tag
-  fails syntax checks (a ``ValueError`` subclass).
+- `MemoryClientError` - If the type name is built-in/empty, a metadata
+  key fails syntax checks, or ``metadata`` and ``tags`` are both
+  passed (a ``ValueError`` subclass).
 - `MemoryNotSupportedError` - If this handle has no CRUD client, or the
-  platform does not support custom memory types.
+  platform does not support custom memory types or their
+  ``metadata`` field.
 
 <a id="agent_engine_sdk_memory.memory.Memory.retrieve"></a>
 
 #### retrieve
 
 ```python
-def retrieve(memory_type: str,
-             query: str,
-             *,
-             tags: Mapping[str, Any] | None = None,
-             top_k: int = 10) -> CustomMemoryRetrieveResult
+def retrieve(
+        memory_type: str,
+        query: str,
+        *,
+        metadata_filter: Mapping[str, Any] | None = None,
+        top_k: int = 10,
+        tags: Mapping[str, Any] | None = None) -> CustomMemoryRetrieveResult
 ```
 
 Retrieve memories of a declared custom type by semantic query.
 
-Filters are exact-match equality on declared tag keys; result ordering
-may improve between releases and is not contractual.
+Filters are exact-match equality on declared metadata keys; result
+ordering may improve between releases and is not contractual.
 
 **Arguments**:
 
 - `memory_type` - A custom type declared in the project's memory
   configuration; one type per call.
 - `query` - Query text for semantic search.
-- `tags` - Equality filters on declared tag keys.
+- `metadata_filter` - Equality filters on declared metadata keys. Keys
+  are full paths, so a key declared as ``tier`` is filtered
+  as ``{"metadata.tier": "gold"}``; nothing is prefixed for you.
 - `top_k` - Maximum number of results (server enforces 1-100).
+- `tags` - Deprecated form of ``metadata_filter`` whose keys carry no
+  ``metadata.`` prefix. It emits a ``DeprecationWarning`` and is
+  sent to the platform unchanged.
 
 
 **Raises**:
 
-- `MemoryClientError` - If the type name is built-in/empty or a tag
-  fails syntax checks (a ``ValueError`` subclass).
+- `MemoryClientError` - If the type name is built-in/empty, a filter
+  key fails syntax checks, or ``metadata_filter`` and ``tags``
+  are both passed (a ``ValueError`` subclass).
 - `MemoryNotSupportedError` - If this handle has no CRUD client, or the
-  platform does not support custom memory types.
+  platform does not support custom memory types or their
+  ``metadata_filter`` field.
 
 <a id="agent_engine_sdk_memory.memory.Memory.build_context"></a>
 
@@ -1050,12 +1062,12 @@ transport wires in an adapter that supplies tenancy itself.
 
 ```python
 def create_custom(
-    *,
-    memory_type: str,
-    content: str,
-    tags: Mapping[str, Any] | None = None,
-    contextual_metadata: dict[str, Any] | None = None
-) -> CustomMemorySaveResult
+        *,
+        memory_type: str,
+        content: str,
+        metadata: Mapping[str, Any] | None = None,
+        contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None) -> CustomMemorySaveResult
 ```
 
 Save a custom-type memory. Identity is stamped by the platform.
@@ -1065,11 +1077,13 @@ Save a custom-type memory. Identity is stamped by the platform.
 #### retrieve\_custom
 
 ```python
-def retrieve_custom(*,
-                    memory_type: str,
-                    query: str,
-                    tags: Mapping[str, Any] | None = None,
-                    top_k: int = 10) -> CustomMemoryRetrieveResult
+def retrieve_custom(
+        *,
+        memory_type: str,
+        query: str,
+        metadata_filter: Mapping[str, Any] | None = None,
+        top_k: int = 10,
+        tags: Mapping[str, Any] | None = None) -> CustomMemoryRetrieveResult
 ```
 
 Retrieve custom-type memories. Identity is stamped by the platform.

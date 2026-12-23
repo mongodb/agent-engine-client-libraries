@@ -76,6 +76,43 @@ describe("SecureWrappedLLM.bindTools — tool normalization", () => {
     expect(params["properties"]).toMatchObject({ name: { type: "string" } });
   });
 
+  test("a deferred tool keeps its defer_loading flag", () => {
+    const deferred = tool(async () => "ok", {
+      name: "lookup",
+      description: "Look something up.",
+      schema: z.object({ q: z.string() }),
+      extras: { defer_loading: true },
+    });
+
+    const wrapped = new SecureWrappedLLM(makeStubInnerLlm(), () => null);
+    const bound = (
+      wrapped.bindTools([deferred]) as unknown as { boundTools: unknown[] }
+    ).boundTools;
+
+    expect((bound[0] as Record<string, unknown>)["defer_loading"]).toBe(true);
+  });
+
+  test.each([false, "true", 1, { x: 1 }])(
+    "only boolean true is forwarded as defer_loading (%j)",
+    (value) => {
+      const other = tool(async () => "ok", {
+        name: "lookup",
+        description: "Look something up.",
+        schema: z.object({ q: z.string() }),
+        extras: { defer_loading: value, other: "x" },
+      });
+
+      const wrapped = new SecureWrappedLLM(makeStubInnerLlm(), () => null);
+      const bound = (
+        wrapped.bindTools([other]) as unknown as { boundTools: unknown[] }
+      ).boundTools;
+
+      const entry = bound[0] as Record<string, unknown>;
+      expect(entry).not.toHaveProperty("defer_loading");
+      expect(entry).not.toHaveProperty("other");
+    },
+  );
+
   test("plain dict tools pass through unchanged", () => {
     const plain = {
       name: "calc",

@@ -1,8 +1,8 @@
 """emit / emit_step — send a mid-execution chunk from within a tool function.
 
-Tool functions running inside a Tool Pod call these to stream events to the
+Tool functions running inside a tool sandbox call these to stream events to the
 client while the tool is still executing. Both execution_id and oe_url are
-injected into Python contextvars by the Tool Pod server before the tool runs.
+injected into Python contextvars by the tool sandbox server before the tool runs.
 
 The call is best-effort: network errors are logged and swallowed so a failed
 chunk emit never aborts the tool.

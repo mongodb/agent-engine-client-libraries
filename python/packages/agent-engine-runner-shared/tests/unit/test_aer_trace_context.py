@@ -113,6 +113,21 @@ class TestExecuteWithInboundTraceContext:
         assert spans[0].attributes[OPENINFERENCE_SPAN_KIND] == OpenInferenceSpanKind.AGENT.value
 
     @pytest.mark.asyncio
+    async def test_span_carries_execution_identity(self, in_memory_tracer):
+        """The span opens before the execution context is set, so it must carry
+        the run's identity itself; trace reads drop spans without it, orphaning
+        every runner span nested under it."""
+        server = _make_server()
+        server._handle_execute = AsyncMock(return_value=AERExecuteResponse(status="completed"))
+
+        await server._execute_with_inbound_trace_context(_make_request(), httpx.Headers({}))
+
+        attrs = in_memory_tracer.get_finished_spans()[0].attributes
+        assert attrs["execution.id"] == "exec-1"
+        assert attrs["session.id"] == "exec-1"
+        assert attrs["thread.id"] == "exec-1"
+
+    @pytest.mark.asyncio
     async def test_malformed_traceparent_does_not_crash(self, in_memory_tracer):
         server = _make_server()
         server._handle_execute = AsyncMock(return_value=AERExecuteResponse(status="completed"))

@@ -56,7 +56,7 @@ export function resolveProjectScopedDb(
 /**
  * Whether an empty PROJECT_ID must fail closed (REQUIRE_PROJECT_SCOPED_DB).
  *
- * ECP stamps this flag on managed AER pods (where PROJECT_ID is always injected),
+ * ECP stamps this flag on managed agent sandboxes (where PROJECT_ID is always injected),
  * so an empty PROJECT_ID there fails closed rather than silently writing to the
  * unscoped store. Local CLI dev leaves the flag unset and uses the unscoped name.
  */

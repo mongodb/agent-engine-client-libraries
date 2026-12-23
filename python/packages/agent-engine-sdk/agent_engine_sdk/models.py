@@ -89,7 +89,29 @@ class DocumentBlock(BaseModel):
     filename: str | None = None
 
 
-AnyContentBlock = TextBlock | ImageBlock | DocumentBlock
+class ToolAdditionBlock(BaseModel):
+    """Provider block that reveals a deferred tool mid conversation.
+
+    Only ``type`` is typed. The rest of the provider's shape is carried verbatim so
+    the block reaches the provider unchanged.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["tool_addition"] = "tool_addition"
+
+
+class ToolRemovalBlock(BaseModel):
+    """Provider block that withdraws a tool revealed by a ``ToolAdditionBlock``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["tool_removal"] = "tool_removal"
+
+
+AnyContentBlock = (
+    TextBlock | ImageBlock | DocumentBlock | ToolAdditionBlock | ToolRemovalBlock
+)
 
 
 Role = Literal["user", "assistant", "tool", "system"]
@@ -199,9 +221,14 @@ class LLMToolSchema(MappingCompatModel):
     type: str | None = None
     strict: bool | None = None
     function: JsonValue | None = None
+    defer_loading: bool | None = None
 
     def to_langchain_dict(self) -> dict[str, JsonValue]:
-        """Return the schema in the shape LangChain bind_tools expects."""
+        """Return the canonical ``{name, description, parameters, ...}`` schema.
+
+        Provider-specific shapes are applied where the client is known, in the
+        tool pod's ``provider_call.prepare_tools``; this dict is client-neutral.
+        """
         return self.model_dump(exclude_none=True)
 
 
@@ -489,7 +516,7 @@ class RequestContext(BaseModel):
 class SessionSummary(BaseModel):
     """Per-session summary sourced from framework-specific persistence.
 
-    Returned by the AER's session-enrichment endpoint. The platform layer
+    Returned by the agent sandbox's session-enrichment endpoint. The platform layer
     (OE) merges this with its own tenant fields (user_id, project_id,
     workspace_id, visibility) when assembling the public sessions list.
     """
@@ -522,7 +549,7 @@ class SessionSummary(BaseModel):
 
 
 class SessionsSummaryResponse(BaseModel):
-    """Response for the AER's session-summary enrichment endpoint."""
+    """Response for the agent sandbox's session-summary enrichment endpoint."""
 
     sessions: list[SessionSummary] = Field(
         description=(
@@ -607,7 +634,7 @@ class SessionMessage(BaseModel):
 
 
 class SessionMessagesResponse(BaseModel):
-    """Response for the AER's session-messages endpoint."""
+    """Response for the agent sandbox's session-messages endpoint."""
 
     messages: list[SessionMessage] = Field(
         description=(

@@ -1,7 +1,7 @@
 """Runtime-transparent custom-event emission across Atlas Agent Engine runtimes.
 
 Authors call :func:`emit_custom_event` without knowing which runtime is
-hosting the code (AER agent process vs Tool Pod). The active runtime installs
+hosting the code (agent sandbox vs tool sandbox). The active runtime installs
 exactly one :class:`CustomEventTransport` before invoking tenant code; the
 helper dispatches to that transport.
 
@@ -9,9 +9,9 @@ Atlas Agent Engine transports an opaque author-final JSON object as ``custom_eve
 It does not interpret keys — customers who need a shaped vocabulary (e.g.
 Holly ``{event, data}``) build that object in their own helper.
 
-Framework adapters (e.g. LangGraph in ``agent-engine-sdk-langgraph``) own how AER
-delivers events. This package only owns the author API, the install/dispatch
-hook, and the Tool Pod OE HTTP transport.
+Framework adapters (e.g. LangGraph in ``agent-engine-sdk-langgraph``) own how the
+agent sandbox delivers events. This package only owns the author API, the install/dispatch
+hook, and the tool sandbox OE HTTP transport.
 """
 
 from __future__ import annotations
@@ -45,9 +45,9 @@ _JSON_OBJECT_ADAPTER = TypeAdapter(dict[str, JsonValue], config=ConfigDict(allow
 class CustomEventTransport(Protocol):
     """Request-scoped delivery path for author custom events.
 
-    The hosting runtime installs one transport per invocation. Tool Pods use
-    :class:`OEHTTPCustomEventTransport`; AER framework adapters install their
-    own implementation.
+    The hosting runtime installs one transport per invocation. Tool sandboxes use
+    :class:`OEHTTPCustomEventTransport`; agent sandbox framework adapters install
+    their own implementation.
     """
 
     def emit_sync(self, payload: Mapping[str, JsonValue]) -> None:
@@ -114,7 +114,7 @@ def emit_custom_event_sync(payload: Mapping[str, Any]) -> None:
     """Emit an author-final JSON object from synchronous tenant code.
 
     Use :func:`emit_custom_event` from asynchronous code. This synchronous
-    sibling is intended for ordinary synchronous Tool Pod handlers and
+    sibling is intended for ordinary synchronous tool sandbox handlers and
     synchronous LangGraph nodes.
     """
     normalized = _normalize_payload(payload)
@@ -142,7 +142,7 @@ async def emit_custom_event(payload: Mapping[str, Any]) -> None:
 
 
 class OEHTTPCustomEventTransport:
-    """Tool Pod transport: POST final ``custom_event`` chunks to OE.
+    """Tool sandbox transport: POST final ``custom_event`` chunks to OE.
 
     Delivery is awaited with a bounded timeout and is non-fatal: delivery
     failures are logged and swallowed so a progress event cannot fail the tool.
@@ -191,8 +191,8 @@ class OEHTTPCustomEventTransport:
 class FeatureOffCustomEventTransport:
     """Fail closed when ``use_custom_parser`` is disabled.
 
-    Runtime-neutral rejecting transport shared by AER streaming (when Atlas Agent Engine
-    does not subscribe to LangGraph ``custom``) and the Tool Pod (when OE POSTs
+    Runtime-neutral rejecting transport shared by agent sandbox streaming (when Atlas Agent Engine
+    does not subscribe to LangGraph ``custom``) and the tool sandbox (when OE POSTs
     would otherwise succeed while Gateway strips client delivery). Authors
     must not observe a successful emit when the workspace cannot deliver custom
     events to clients.
@@ -214,7 +214,7 @@ class FeatureOffCustomEventTransport:
 def install_tool_custom_event_transport(
     *, enabled: bool = True
 ) -> Token[Optional[CustomEventTransport]]:
-    """Install the Tool Pod custom-event transport; return reset token.
+    """Install the tool sandbox custom-event transport; return reset token.
 
     When ``enabled`` is false (workspace does not have ``use_custom_parser``),
     install a rejecting transport so emit fails closed instead of POSTing an

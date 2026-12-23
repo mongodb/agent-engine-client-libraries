@@ -44,7 +44,7 @@ def resolve_store_db_name(
     """Return the per-project-scoped store DB name, resolved once and cached.
 
     Applies the same resolution the OE uses (``agent_engine_runner_shared.db_naming``) against
-    the live cluster, so the AER/SDK writers converge on the same database the OE
+    the live cluster, so the runner/SDK writers converge on the same database the OE
     reads. An explicit ``base`` or ``MDB_AGENTIC_STORE_DB`` value is returned
     exactly and skips discovery. Otherwise the platform default is resolved and
     memoized so only the first caller pays the round trip.

@@ -68,7 +68,7 @@ export class BundledTool {
     return [hostname.replace(/^\[|\]$/g, "")];
   }
 
-  /** Return detached AER/Tool Pod policy, with delegated binding outside the schema. */
+  /** Return detached agent/tool sandbox policy, with delegated binding outside the schema. */
   get registrationMetadata(): ConnectorRegistrationMetadata {
     const auth = this.connector.definitions.auth;
     const provider = auth?.provider ?? null;

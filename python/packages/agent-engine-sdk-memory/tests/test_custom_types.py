@@ -1,5 +1,6 @@
 """Custom-type SDK surface: models, client ops, and facade behavior."""
 
+import json
 from unittest.mock import Mock
 
 import httpx
@@ -24,12 +25,24 @@ class TestCustomTypeModels:
             {
                 "id": "m1",
                 "type": "tickets",
+                "metadata": {"queue": "billing", "priority": 3},
                 "tags": {"queue": "billing", "priority": 3},
                 "has_embedding": True,
             }
         )
-        assert r.tags["priority"] == 3
-        assert r.tags["queue"] == "billing"
+        assert r.metadata == {"queue": "billing", "priority": 3}
+        assert r.tags == r.metadata
+
+    def test_save_result_from_a_platform_that_answers_with_tags_only(self) -> None:
+        r = CustomMemorySaveResult.model_validate(
+            {
+                "id": "m1",
+                "type": "tickets",
+                "tags": {"queue": "billing"},
+                "has_embedding": True,
+            }
+        )
+        assert r.metadata == {"queue": "billing"}
 
     def test_retrieve_result_parses_typed_tags(self) -> None:
         r = CustomMemoryRetrieveResult.model_validate(
@@ -48,6 +61,7 @@ class TestCustomTypeModels:
             }
         )
         assert isinstance(r.results[0], RetrievedCustomMemory)
+        assert r.results[0].metadata == {"open": True, "score": 1.5}
         assert r.results[0].tags == {"open": True, "score": 1.5}
         assert r.results[0].contextual_metadata is None
         assert r.results[0].agent_id is None
@@ -68,7 +82,7 @@ class TestMemoryClientCustomOps:
         result = client.create_custom(
             memory_type="tickets",
             content="c",
-            tags={"queue": "billing"},
+            metadata={"queue": "billing"},
             contextual_metadata={"k": "v"},
         )
 
@@ -76,7 +90,7 @@ class TestMemoryClientCustomOps:
         assert call_args[0][0] == ("http://localhost:8081/api/v1/memory/types/tickets")
         assert call_args[1]["json"] == {
             "content": "c",
-            "tags": {"queue": "billing"},
+            "metadata": {"queue": "billing"},
             "contextual_metadata": {"k": "v"},
         }
         assert result.id == "m1"
@@ -111,6 +125,21 @@ class TestMemoryClientCustomOps:
         assert call_args[1]["json"] == {"query": "q", "top_k": 5}
         assert result.count == 0
 
+    def test_retrieve_custom_posts_the_metadata_filter(self, mock_httpx_client) -> None:
+        mock_response = Mock()
+        mock_response.json.return_value = {"results": [], "count": 0}
+        mock_httpx_client.post.return_value = mock_response
+
+        MemoryClient("http://x").retrieve_custom(
+            memory_type="tickets", query="q", metadata_filter={"metadata.queue": "b"}
+        )
+
+        assert mock_httpx_client.post.call_args[1]["json"] == {
+            "query": "q",
+            "top_k": 10,
+            "metadata_filter": {"metadata.queue": "b"},
+        }
+
 
 class FakeCustomClient:
     def __init__(self, *, error: Exception | None = None) -> None:
@@ -143,14 +172,37 @@ def _mem(client: FakeCustomClient) -> Memory:
 class TestFacadeSave:
     def test_save_delegates_to_client(self) -> None:
         client = FakeCustomClient()
-        r = _mem(client).save("tickets", "c", tags={"queue": "billing"})
+        r = _mem(client).save("tickets", "c", metadata={"queue": "billing"})
         assert client.calls["create_custom"] == {
             "memory_type": "tickets",
             "content": "c",
-            "tags": {"queue": "billing"},
+            "metadata": {"queue": "billing"},
             "contextual_metadata": None,
+            "tags": None,
         }
         assert r.id == "m1"
+
+    def test_save_with_deprecated_tags_warns_and_sends_tags_unchanged(self) -> None:
+        # A platform that predates the metadata fields accepts only tags.
+        calls: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content))
+            return httpx.Response(
+                201,
+                json={"id": "m1", "type": "tickets", "tags": {}, "has_embedding": True},
+            )
+
+        mem = Memory(runtime=_NullRuntime(), client=_real_client(handler))  # type: ignore[arg-type]
+        with pytest.warns(DeprecationWarning, match="use metadata"):
+            mem.save("tickets", "c", tags={"profile": {"tier": "gold"}})
+        assert calls == [{"content": "c", "tags": {"profile": {"tier": "gold"}}}]
+
+    def test_save_rejects_metadata_together_with_tags(self) -> None:
+        client = FakeCustomClient()
+        with pytest.raises(MemoryClientError, match="not both"):
+            _mem(client).save("tickets", "c", metadata={"a": "x"}, tags={"a": "x"})
+        assert client.calls == {}
 
     def test_save_rejects_builtin_type_before_http(self) -> None:
         client = FakeCustomClient()
@@ -163,7 +215,7 @@ class TestFacadeSave:
         with pytest.raises(
             MemoryClientError, match="nesting is at most one level deep"
         ):
-            _mem(client).save("tickets", "c", tags={"a.b.c": "x"})
+            _mem(client).save("tickets", "c", metadata={"a.b.c": "x"})
         assert client.calls == {}
 
     def test_save_maps_missing_route_to_not_supported(self) -> None:
@@ -190,16 +242,53 @@ class TestFacadeRetrieve:
         assert client.calls["retrieve_custom"] == {
             "memory_type": "tickets",
             "query": "q",
-            "tags": None,
+            "metadata_filter": None,
             "top_k": 10,
+            "tags": None,
         }
+
+    def test_retrieve_passes_the_metadata_filter_unchanged(self) -> None:
+        client = FakeCustomClient()
+        _mem(client).retrieve("tickets", "q", metadata_filter={"metadata.queue": "b"})
+        assert client.calls["retrieve_custom"]["metadata_filter"] == {
+            "metadata.queue": "b"
+        }
+
+    def test_retrieve_with_deprecated_tags_warns_and_sends_tags_unchanged(self) -> None:
+        calls: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content))
+            return httpx.Response(200, json={"results": [], "count": 0})
+
+        mem = Memory(runtime=_NullRuntime(), client=_real_client(handler))  # type: ignore[arg-type]
+        with pytest.warns(DeprecationWarning, match="use metadata_filter"):
+            mem.retrieve("tickets", "q", tags={"queue": "b"})
+        assert calls == [{"query": "q", "top_k": 10, "tags": {"queue": "b"}}]
+
+    def test_retrieve_rejects_metadata_filter_together_with_tags(self) -> None:
+        client = FakeCustomClient()
+        with pytest.raises(MemoryClientError, match="not both"):
+            _mem(client).retrieve(
+                "tickets", "q", metadata_filter={"metadata.a": "x"}, tags={"a": "x"}
+            )
+        assert client.calls == {}
+
+    def test_retrieve_rejects_a_filter_key_without_the_metadata_prefix(self) -> None:
+        client = FakeCustomClient()
+        with pytest.raises(
+            MemoryClientError,
+            match=r"metadata_filter key 'queue' must be written as metadata\.<key>",
+        ):
+            _mem(client).retrieve("tickets", "q", metadata_filter={"queue": "b"})
+        assert client.calls == {}
 
     def test_retrieve_validates_type_and_tags(self) -> None:
         client = FakeCustomClient()
         with pytest.raises(MemoryClientError, match="built-in memory type"):
             _mem(client).retrieve("episodic", "q")
         with pytest.raises(MemoryClientError, match="non-empty path"):
-            _mem(client).retrieve("tickets", "q", tags={"": "x"})
+            _mem(client).retrieve("tickets", "q", metadata_filter={"metadata.": "x"})
         assert client.calls == {}
 
     def test_retrieve_maps_missing_route_to_not_supported(self) -> None:
@@ -251,8 +340,64 @@ class TestFacadeOverRealMemoryClient:
 
         mem = Memory(runtime=_NullRuntime(), client=_real_client(handler))  # type: ignore[arg-type]
         with pytest.raises(MemoryBadRequestError) as exc_info:
-            mem.save("tickets", "c", tags={"urgent": "true"})
+            mem.save("tickets", "c", metadata={"urgent": "true"})
         assert "tag 'urgent' is not declared" in str(exc_info.value)
+
+
+class TestPlatformThatPredatesTheMetadataFields:
+    """Such a platform refuses an unknown body field with a validation error."""
+
+    @staticmethod
+    def _refusal(field: str) -> httpx.Response:
+        return httpx.Response(
+            422,
+            json={
+                "detail": [
+                    {
+                        "type": "extra_forbidden",
+                        "loc": ["body", field],
+                        "msg": "Extra inputs are not permitted",
+                    }
+                ]
+            },
+        )
+
+    def test_refused_metadata_maps_to_not_supported_on_save(self) -> None:
+        mem = Memory(
+            runtime=_NullRuntime(),  # type: ignore[arg-type]
+            client=_real_client(lambda request: self._refusal("metadata")),
+        )
+        with pytest.raises(MemoryNotSupportedError, match="newer platform release"):
+            mem.save("tickets", "c", metadata={"queue": "b"})
+
+    def test_refused_metadata_filter_maps_to_not_supported_on_retrieve(self) -> None:
+        mem = Memory(
+            runtime=_NullRuntime(),  # type: ignore[arg-type]
+            client=_real_client(lambda request: self._refusal("metadata_filter")),
+        )
+        with pytest.raises(MemoryNotSupportedError, match="newer platform release"):
+            mem.retrieve("tickets", "q", metadata_filter={"metadata.queue": "b"})
+
+    def test_refusal_that_carries_an_error_code_still_maps_to_not_supported(
+        self,
+    ) -> None:
+        refusal = self._refusal("metadata").json()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(422, json={**refusal, "code": "INVALID_REQUEST"})
+
+        mem = Memory(runtime=_NullRuntime(), client=_real_client(handler))  # type: ignore[arg-type]
+        with pytest.raises(MemoryNotSupportedError, match="newer platform release"):
+            mem.save("tickets", "c", metadata={"queue": "b"})
+
+    def test_another_refused_field_passes_through(self) -> None:
+        mem = Memory(
+            runtime=_NullRuntime(),  # type: ignore[arg-type]
+            client=_real_client(lambda request: self._refusal("content")),
+        )
+        with pytest.raises(MemoryBadRequestError) as exc_info:
+            mem.save("tickets", "c")
+        assert not isinstance(exc_info.value, MemoryNotSupportedError)
 
 
 class TestFastAPIDetailMessages:
@@ -278,7 +423,7 @@ class TestFastAPIDetailMessages:
         )
         with pytest.raises(MemoryBadRequestError) as exc:
             client.create_custom(
-                memory_type="tickets", content="c", tags={"assignee": "sam"}
+                memory_type="tickets", content="c", metadata={"assignee": "sam"}
             )
         assert (
             str(exc.value) == "tag 'assignee' is not declared for custom type 'tickets'"
@@ -400,7 +545,7 @@ class TestFeatureFlagOffMapping:
         )
         client = FakeCustomClient(error=err)
         with pytest.raises(MemoryBadRequestError) as info:
-            _mem(client).save("tickets", "c", tags={"urgent": "true"})
+            _mem(client).save("tickets", "c", metadata={"urgent": "true"})
         assert info.value is err
 
 

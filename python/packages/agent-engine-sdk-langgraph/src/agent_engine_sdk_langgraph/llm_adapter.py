@@ -27,7 +27,10 @@ from agent_engine_sdk.models import (
 from pydantic import JsonValue
 
 from agent_engine_sdk_langgraph.chat_model import unwrap_chat_model
-from agent_engine_sdk_langgraph.provider_call import prepare_provider_call
+from agent_engine_sdk_langgraph.provider_call import (
+    prepare_provider_call,
+    prepare_tools,
+)
 from agent_engine_runner_shared.async_utils import iterate_in_thread
 from agent_engine_runner_shared.models import (
     LLMResult,
@@ -51,7 +54,9 @@ class LangChainLLMAdapter(BaseLLM):
         tool_choice: Any | None = None,
     ):
         serialized_tools = (
-            [tool.to_langchain_dict() for tool in tools] if tools else None
+            prepare_tools(llm, [tool.to_langchain_dict() for tool in tools])
+            if tools
+            else None
         )
         if serialized_tools:
             # tool_choice (e.g. a function name from with_structured_output) is

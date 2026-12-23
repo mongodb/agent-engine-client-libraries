@@ -527,6 +527,30 @@ class TestRoundTrip:
         assert image_block["url"] == "https://example.com/img.png"
 
 
+class TestToolRevealBlocks:
+    """Blocks that reveal or withdraw a deferred tool must reach the provider intact."""
+
+    @pytest.mark.parametrize("block_type", ["tool_addition", "tool_removal"])
+    def test_block_keeps_its_shape_through_both_converters(self, block_type):
+        block = {"type": block_type, "name": "lookup", "extra": {"nested": [1, 2]}}
+        original = SystemMessage(content=[{"type": "text", "text": "hi"}, block])
+
+        platform = lc_to_platform_message(original)
+        restored = platform_to_lc_message(platform)
+
+        assert isinstance(restored, SystemMessage)
+        assert restored.content == [{"type": "text", "text": "hi"}, block]
+
+    @pytest.mark.parametrize("block_type", ["tool_addition", "tool_removal"])
+    def test_block_survives_wire_validation_on_the_tool_pod(self, block_type):
+        block = {"type": block_type, "name": "lookup"}
+        platform = lc_to_platform_message(SystemMessage(content=[block]))
+
+        received = Message.model_validate(platform.model_dump())
+
+        assert platform_to_lc_message(received).content == [block]
+
+
 class TestBatchConversion:
     """Tests for batch message conversion."""
 

@@ -1375,12 +1375,16 @@ class MemoryClient:
         *,
         memory_type: str,
         content: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
         contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemorySaveResult:
         """Save a custom-type memory. Identity is stamped by the platform."""
         body = custom_save_body(
-            content=content, tags=tags, contextual_metadata=contextual_metadata
+            content=content,
+            metadata=metadata,
+            contextual_metadata=contextual_metadata,
+            tags=tags,
         )
 
         resp = self._send(
@@ -1398,11 +1402,14 @@ class MemoryClient:
         *,
         memory_type: str,
         query: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
         top_k: int = 10,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemoryRetrieveResult:
-        """Retrieve custom-type memories by semantic query with equality tag filters."""
-        body = custom_retrieve_body(query=query, top_k=top_k, tags=tags)
+        """Retrieve custom-type memories by query with equality metadata filters."""
+        body = custom_retrieve_body(
+            query=query, top_k=top_k, metadata_filter=metadata_filter, tags=tags
+        )
 
         resp = self._send(
             self._client.post,

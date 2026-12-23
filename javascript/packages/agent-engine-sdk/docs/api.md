@@ -119,8 +119,10 @@
   - [SessionSummary](#api-sessionsummary)
   - [TagScalar](#api-tagscalar)
   - [TextBlock](#api-textblock)
+  - [ToolAdditionBlock](#api-tooladditionblock)
   - [ToolDefinition](#api-tooldefinition)
   - [ToolDefinitionInput](#api-tooldefinitioninput)
+  - [ToolRemovalBlock](#api-toolremovalblock)
   - [WriteTurnResult](#api-writeturnresult)
 - **Variables**
   - [AgentInputSchema](#api-agentinputschema)
@@ -175,8 +177,10 @@
   - [StreamEventSchema](#api-streameventschema)
   - [TagScalarSchema](#api-tagscalarschema)
   - [TextBlockSchema](#api-textblockschema)
+  - [ToolAdditionBlockSchema](#api-tooladditionblockschema)
   - [ToolCallChunkSchema](#api-toolcallchunkschema)
   - [ToolDefinitionSchema](#api-tooldefinitionschema)
+  - [ToolRemovalBlockSchema](#api-toolremovalblockschema)
   - [WriteTurnResultSchema](#api-writeturnresultschema)
 - **Functions**
   - [createToolDefinition()](#api-createtooldefinition)
@@ -802,7 +806,8 @@ new LLMToolSchema(data): LLMToolSchema;
 
 | Parameter | Type |
 | :------ | :------ |
-| `data` | \{ `description?`: `string`; `function?`: [`JsonValue`](#api-jsonvalue); `name?`: `string`; `parameters?`: [`JsonValue`](#api-jsonvalue); `strict?`: `boolean`; `type?`: `string`; \} |
+| `data` | \{ `defer_loading?`: `boolean`; `description?`: `string`; `function?`: [`JsonValue`](#api-jsonvalue); `name?`: `string`; `parameters?`: [`JsonValue`](#api-jsonvalue); `strict?`: `boolean`; `type?`: `string`; \} |
+| `data.defer_loading?` | `boolean` |
 | `data.description?` | `string` |
 | `data.function?` | [`JsonValue`](#api-jsonvalue) |
 | `data.name?` | `string` |
@@ -818,6 +823,7 @@ new LLMToolSchema(data): LLMToolSchema;
 
 | Property | Modifier | Type |
 | :------ | :------ | :------ |
+| <a id="api-property-defer_loading"></a> `defer_loading?` | `readonly` | `boolean` |
 | <a id="api-property-description"></a> `description?` | `readonly` | `string` |
 | <a id="api-property-function"></a> `function?` | `readonly` | [`JsonValue`](#api-jsonvalue) |
 | <a id="api-property-name-3"></a> `name?` | `readonly` | `string` |
@@ -835,7 +841,10 @@ new LLMToolSchema(data): LLMToolSchema;
 toLangchainDict(): Record<string, JsonValue>;
 ```
 
-Returns the schema in the shape LangChain bind_tools expects.
+Returns the canonical `{name, description, parameters, ...}` schema.
+
+Provider-specific shapes are applied where the client is known, in the
+Tool Pod's `prepareTools`; this dict is client-neutral.
 
 **Returns**
 
@@ -971,6 +980,7 @@ Omitted `enabledSources` defaults to episodic and semantic; include
 createCustom(params): Promise<{
   has_embedding: boolean;
   id: string;
+  metadata: Record<string, string | number | boolean>;
   tags: Record<string, string | number | boolean>;
   type: string;
 }>;
@@ -978,20 +988,22 @@ createCustom(params): Promise<{
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `params` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `signal?`: `AbortSignal`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} |
-| `params.content` | `string` |
-| `params.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `params.memoryType` | `string` |
-| `params.signal?` | `AbortSignal` |
-| `params.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `params` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `metadata?`: `Record`\<`string`, `unknown`\> \| `null`; `signal?`: `AbortSignal`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} | - |
+| `params.content` | `string` | - |
+| `params.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `params.memoryType` | `string` | - |
+| `params.metadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `params.signal?` | `AbortSignal` | - |
+| `params.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** Use `metadata`. Sent to the platform unchanged. |
 
 **Returns**
 
 `Promise`\<\{
   `has_embedding`: `boolean`;
   `id`: `string`;
+  `metadata`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `tags`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `type`: `string`;
 \}\>
@@ -1629,14 +1641,15 @@ retrieveCustom(params): Promise<{
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `params` | \{ `memoryType`: `string`; `query`: `string`; `signal?`: `AbortSignal`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} |
-| `params.memoryType` | `string` |
-| `params.query` | `string` |
-| `params.signal?` | `AbortSignal` |
-| `params.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `params.topK?` | `number` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `params` | \{ `memoryType`: `string`; `metadataFilter?`: `Record`\<`string`, `unknown`\> \| `null`; `query`: `string`; `signal?`: `AbortSignal`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} | - |
+| `params.memoryType` | `string` | - |
+| `params.metadataFilter?` | `Record`\<`string`, `unknown`\> \| `null` | Equality filters. Each key is a full `metadata.<key>` path. |
+| `params.query` | `string` | - |
+| `params.signal?` | `AbortSignal` | - |
+| `params.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** Use `metadataFilter`. These keys have no `metadata.` prefix. Sent to the platform unchanged. |
+| `params.topK?` | `number` | - |
 
 **Returns**
 
@@ -2118,7 +2131,7 @@ optional commitCancelledTurn(ctx, input): Promise<
 
 Checkpoint the cancelled turn so session history can serve it.
 
-The AER calls this from the drain teardown of an execution-cancelled run.
+The agent sandbox calls this from the drain teardown of an execution-cancelled run.
 Optional: only framework adapters backed by a checkpoint store
 (LangGraph) implement it; others omit it and the call is skipped.
 Resolves with the committed checkpoint's coordinate — reported to OE so
@@ -2168,7 +2181,7 @@ execute(ctx, input): ExecutionResult;
 
 Framework-neutral callback for observability during agent execution.
 
-Replaces LangChain's `BaseCallbackHandler`. The AER injects an
+Replaces LangChain's `BaseCallbackHandler`. The agent sandbox injects an
 implementation that forwards node events to the OE for logging.
 Framework adapters (e.g. sdk-langgraph) bridge from the framework's
 native callback system to this interface.
@@ -2270,7 +2283,7 @@ onNodeStart(
 
 Framework-neutral LLM protocol.
 
-Used at runtime by the ToolPod. In Python, this protocol exposes both `invoke`
+Used at runtime by the tool sandbox. In Python, this protocol exposes both `invoke`
 (sync) and `ainvoke` (async) since Python supports both call styles. JS has no
 sync HTTP, so this interface has a single async `invoke` plus `stream`.
 
@@ -2379,7 +2392,7 @@ content blocks for multimodal content (images, documents, etc.).
 | Property | Type |
 | :------ | :------ |
 | <a id="api-property-additionalkwargs-2"></a> `additionalKwargs?` | `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> |
-| <a id="api-property-content-2"></a> `content` | \| `string` \| ( \| \{ `text`: `string`; `type`: `"text"`; \} \| \{ `mime_type?`: `string`; `type`: `"image"`; `url`: `string`; \} \| \{ `filename?`: `string`; `mime_type?`: `string`; `type`: `"document"`; `url`: `string`; \})[] |
+| <a id="api-property-content-2"></a> `content` | \| `string` \| ( \| \{ `text`: `string`; `type`: `"text"`; \} \| \{ `mime_type?`: `string`; `type`: `"image"`; `url`: `string`; \} \| \{ `filename?`: `string`; `mime_type?`: `string`; `type`: `"document"`; `url`: `string`; \} \| \{ \[`key`: `string`\]: `unknown`; `type`: `"tool_addition"`; \} \| \{ \[`key`: `string`\]: `unknown`; `type`: `"tool_removal"`; \})[] |
 | <a id="api-property-id-3"></a> `id?` | `string` |
 | <a id="api-property-iserror"></a> `isError?` | `boolean` |
 | <a id="api-property-name-5"></a> `name?` | `string` |
@@ -2406,7 +2419,7 @@ framework-owned blob that the platform forwards unchanged on resume.
 | Property | Type | Description |
 | :------ | :------ | :------ |
 | <a id="api-property-executionid"></a> `executionId?` | `string` | - |
-| <a id="api-property-metadata-1"></a> `metadata?` | `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> \| `null` | Opaque framework-owned state passed through by the SDK and AER. Only the selected framework adapter may interpret its keys and values. |
+| <a id="api-property-metadata-1"></a> `metadata?` | `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> \| `null` | Opaque framework-owned state passed through by the SDK and the agent sandbox. Only the selected framework adapter may interpret its keys and values. |
 | <a id="api-property-previousexecutioncancelled"></a> `previousExecutionCancelled?` | `boolean` | True when this session's most recent prior execution was cancelled (its pod torn down mid-run). Framework adapters that persist per-step state use it to fence off the killed step's partial writes before running this turn. Mirrors Python's `previous_execution_cancelled`. |
 | <a id="api-property-requestheaders"></a> `requestHeaders?` | `Record`\<`string`, `string`\> | - |
 | <a id="api-property-resume"></a> `resume?` | `boolean` | Platform suspend/resume plumbing (framework-neutral). |
@@ -2907,6 +2920,18 @@ type TextBlock = z.infer<typeof TextBlockSchema>;
 
 ***
 
+<a id="api-tooladditionblock"></a>
+
+### ToolAdditionBlock
+
+```ts
+type ToolAdditionBlock = z.infer<typeof ToolAdditionBlockSchema>;
+```
+
+@mongodb-js/agent-engine-sdk — Core TypeScript protocols and models for MongoDB Agent Engine.
+
+***
+
 <a id="api-tooldefinition"></a>
 
 ### ToolDefinition
@@ -2925,6 +2950,18 @@ type ToolDefinition = z.infer<typeof ToolDefinitionSchema>;
 
 ```ts
 type ToolDefinitionInput = z.input<typeof ToolDefinitionSchema>;
+```
+
+@mongodb-js/agent-engine-sdk — Core TypeScript protocols and models for MongoDB Agent Engine.
+
+***
+
+<a id="api-toolremovalblock"></a>
+
+### ToolRemovalBlock
+
+```ts
+type ToolRemovalBlock = z.infer<typeof ToolRemovalBlockSchema>;
 ```
 
 @mongodb-js/agent-engine-sdk — Core TypeScript protocols and models for MongoDB Agent Engine.
@@ -2998,7 +3035,11 @@ const AnyContentBlockSchema: ZodDiscriminatedUnion<[ZodObject<{
   mime_type: ZodOptional<ZodString>;
   type: ZodDefault<ZodLiteral<"document">>;
   url: ZodString;
-}, $strip>], "type">;
+}, $strip>, ZodObject<{
+  type: ZodDefault<ZodLiteral<"tool_addition">>;
+}, $loose>, ZodObject<{
+  type: ZodDefault<ZodLiteral<"tool_removal">>;
+}, $loose>], "type">;
 ```
 
 Discriminated on `type` so a document block is never misparsed as an image
@@ -3238,15 +3279,16 @@ const CreateUserContextResultSchema: ZodObject<{
 ```ts
 const CustomMemoryRetrieveResultSchema: ZodObject<{
   count: ZodNumber;
-  results: ZodArray<ZodObject<{
+  results: ZodArray<ZodPreprocess<ZodObject<{
      agent_id: ZodOptional<ZodNullable<ZodString>>;
      content: ZodString;
      contextual_metadata: ZodOptional<ZodNullable<ZodRecord<ZodString, ZodUnknown>>>;
      id: ZodString;
+     metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
      tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
      type: ZodString;
      user_id: ZodOptional<ZodNullable<ZodString>>;
-  }, $strip>>;
+  }, $strip>>>;
 }, $strip>;
 ```
 
@@ -3257,12 +3299,13 @@ const CustomMemoryRetrieveResultSchema: ZodObject<{
 ### CustomMemorySaveResultSchema
 
 ```ts
-const CustomMemorySaveResultSchema: ZodObject<{
+const CustomMemorySaveResultSchema: ZodPreprocess<ZodObject<{
   has_embedding: ZodBoolean;
   id: ZodString;
+  metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   type: ZodString;
-}, $strip>;
+}, $strip>>;
 ```
 
 ***
@@ -3627,6 +3670,7 @@ Runtime validation schema for LLMToolCall wire data.
 
 ```ts
 const LLMToolSchemaValidator: ZodPipe<ZodObject<{
+  defer_loading: ZodOptional<ZodBoolean>;
   description: ZodOptional<ZodString>;
   function: ZodOptional<ZodType<JsonValue, unknown, $ZodTypeInternals<JsonValue, unknown>>>;
   name: ZodOptional<ZodString>;
@@ -3634,6 +3678,7 @@ const LLMToolSchemaValidator: ZodPipe<ZodObject<{
   strict: ZodOptional<ZodBoolean>;
   type: ZodOptional<ZodString>;
 }, $strip>, ZodTransform<LLMToolSchema, {
+  defer_loading?: boolean;
   description?: string;
   function?: JsonValue;
   name?: string;
@@ -3745,7 +3790,11 @@ const MessageSchema: ZodPipe<ZodObject<{
      mime_type: ZodOptional<...>;
      type: ZodDefault<...>;
      url: ZodString;
-  }, $strip>], "type">>]>;
+   }, $strip>, ZodObject<{
+     type: ZodDefault<...>;
+   }, $loose>, ZodObject<{
+     type: ZodDefault<...>;
+  }, $loose>], "type">>]>;
   id: ZodOptional<ZodString>;
   is_error: ZodOptional<ZodBoolean>;
   name: ZodOptional<ZodString>;
@@ -3791,6 +3840,14 @@ const MessageSchema: ZodPipe<ZodObject<{
      mime_type?: string;
      type: "document";
      url: string;
+   }
+     | {
+   [key: string]: unknown;
+     type: "tool_addition";
+   }
+     | {
+   [key: string]: unknown;
+     type: "tool_removal";
    })[];
   id?: string;
   is_error?: boolean;
@@ -3922,15 +3979,16 @@ const ReplacementDecisionSchema: ZodObject<{
 ### RetrievedCustomMemorySchema
 
 ```ts
-const RetrievedCustomMemorySchema: ZodObject<{
+const RetrievedCustomMemorySchema: ZodPreprocess<ZodObject<{
   agent_id: ZodOptional<ZodNullable<ZodString>>;
   content: ZodString;
   contextual_metadata: ZodOptional<ZodNullable<ZodRecord<ZodString, ZodUnknown>>>;
   id: ZodString;
+  metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   type: ZodString;
   user_id: ZodOptional<ZodNullable<ZodString>>;
-}, $strip>;
+}, $strip>>;
 ```
 
 ***
@@ -4052,7 +4110,7 @@ const SessionMessagesResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Response for the AER's session-messages endpoint.
+Response for the agent sandbox's session-messages endpoint.
 
 ***
 
@@ -4072,7 +4130,7 @@ const SessionsSummaryResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Response for the AER's session-summary enrichment endpoint.
+Response for the agent sandbox's session-summary enrichment endpoint.
 
 ***
 
@@ -4092,7 +4150,7 @@ const SessionSummarySchema: ZodObject<{
 
 Per-session summary sourced from framework-specific persistence.
 
-Returned by the AER's session-enrichment endpoint. The platform layer
+Returned by the agent sandbox's session-enrichment endpoint. The platform layer
 (OE) merges this with its own tenant fields (user_id, project_id,
 workspace_id, visibility) when assembling the public sessions list.
 
@@ -4146,6 +4204,21 @@ Text content block.
 
 ***
 
+<a id="api-tooladditionblockschema"></a>
+
+### ToolAdditionBlockSchema
+
+```ts
+const ToolAdditionBlockSchema: ZodObject<{
+  type: ZodDefault<ZodLiteral<"tool_addition">>;
+}, $loose>;
+```
+
+Provider block that reveals a deferred tool mid conversation. Only `type` is
+typed; the rest of the provider's shape passes through unchanged.
+
+***
+
 <a id="api-toolcallchunkschema"></a>
 
 ### ToolCallChunkSchema
@@ -4184,6 +4257,20 @@ const ToolDefinitionSchema: ZodObject<{
 ```
 
 Framework-neutral tool definition.
+
+***
+
+<a id="api-toolremovalblockschema"></a>
+
+### ToolRemovalBlockSchema
+
+```ts
+const ToolRemovalBlockSchema: ZodObject<{
+  type: ZodDefault<ZodLiteral<"tool_removal">>;
+}, $loose>;
+```
+
+Provider block that withdraws a tool revealed by a `ToolAdditionBlock`.
 
 ***
 

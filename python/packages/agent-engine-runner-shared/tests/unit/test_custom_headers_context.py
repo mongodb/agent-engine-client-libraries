@@ -92,3 +92,18 @@ def test_get_current_custom_headers_returns_empty_dict_before_any_context_set():
     result = get_current_custom_headers()
 
     assert result == {}
+
+
+def test_get_current_custom_headers_strips_a2a_headers_case_insensitively():
+    """Agent code never sees A2A headers, whatever their prefix casing; caller headers survive."""
+    headers = {
+        "x-tenant-id": "tenant-1",
+        "a2a-token": "secret-lower",
+        "A2A-Root-Execution": "exec-mixed",
+    }
+    tokens = set_execution_context(_EXEC_ID, _WRAPPER, _OE_URL, custom_headers=headers)
+
+    result = get_current_custom_headers()
+
+    assert result == {"x-tenant-id": "tenant-1"}
+    clear_execution_context(tokens)

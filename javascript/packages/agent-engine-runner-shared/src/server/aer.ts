@@ -725,6 +725,11 @@ export class AERServer extends BaseServer {
     // may dispatch with stream_journal_enabled. Inert until the engine stamps
     // it. Mirrors Python's `features.setdefault("stream_journal", True)`.
     if (!("stream_journal" in features)) features["stream_journal"] = true;
+    // SDK-injected and forced: this runner presents its per-turn execution
+    // token on every callback, so the engine may reject callbacks for this
+    // boot that arrive without a valid token. It is a fact about the runner
+    // code, never an agent.yaml choice. Mirrors Python.
+    features["execution_token"] = true;
 
     const payload = {
       workspace_id: workspaceId,

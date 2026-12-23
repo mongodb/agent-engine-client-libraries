@@ -1218,6 +1218,54 @@ class TestSerializeBoundTools:
         ]
 
 
+class TestSerializeDeferredTools:
+    @staticmethod
+    def _proxy_with(extras: object):
+        from types import SimpleNamespace
+
+        from agent_engine_runner_shared.secure_llm_proxy import SecureLLMProxy
+
+        proxy = SecureLLMProxy(
+            oe_url="http://localhost:8080", execution_id="exec-123", llm_id="primary"
+        )
+        proxy.bound_tools = [
+            SimpleNamespace(
+                name="lookup",
+                description="Look something up.",
+                tool_call_schema={"type": "object", "properties": {}},
+                extras=extras,
+            )
+        ]
+        return proxy
+
+    def test_deferred_tool_reaches_the_tool_pod_marked_deferred(self) -> None:
+        proxy = self._proxy_with({"defer_loading": True})
+
+        (schema,) = proxy._serialize_bound_tools() or []
+
+        assert schema.to_langchain_dict()["defer_loading"] is True
+
+    def test_wire_dict_stays_canonical_without_input_schema(self) -> None:
+        """Provider shaping happens in the tool pod, where the client is known."""
+        proxy = self._proxy_with({"defer_loading": True})
+
+        (schema,) = proxy._serialize_bound_tools() or []
+
+        wire = schema.to_langchain_dict()
+        assert "parameters" in wire
+        assert "input_schema" not in wire
+
+    @pytest.mark.parametrize("value", [False, "true", 1, {"x": 1}])
+    def test_only_boolean_true_is_forwarded(self, value: object) -> None:
+        proxy = self._proxy_with({"defer_loading": value, "other": "x"})
+
+        (schema,) = proxy._serialize_bound_tools() or []
+
+        wire = schema.to_langchain_dict()
+        assert "defer_loading" not in wire
+        assert "other" not in wire
+
+
 class TestSecureLLMProxyGuardrailRequireReview:
     """Tests for the guardrail require_review suspension/resume flow."""
 

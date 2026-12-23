@@ -212,7 +212,7 @@ export interface DeepAgentOptions extends Omit<
   checkpointer?: BaseCheckpointSaver | boolean;
   /**
    * Backend for filesystem/shell ops. Defaults to `AgentEngineToolPodBackend`, so
-   * every op is OE-audited and sandboxed in the Tool Pod. Pass a custom backend
+   * every op is OE-audited and sandboxed in the tool sandbox. Pass a custom backend
    * (e.g. deepagents' in-memory `StateBackend`) to override — note that doing so
    * bypasses the OE audit path.
    */
@@ -314,7 +314,7 @@ type GraphBuilder = (input?: AgentInput, ctx?: RequestContext) => unknown;
 /**
  * A per-execution build registered a different LLM id set.
  *
- * Distinct from an ordinary build failure so the Tool Pod can tell a registry
+ * Distinct from an ordinary build failure so the tool sandbox can tell a registry
  * that has drifted from one that merely failed to build: a drifted registry is
  * not a usable partial discovery. The marker property lets runner-shared
  * recognise it without importing this package, which it does not depend on.
@@ -1043,7 +1043,7 @@ export class App extends BaseApp {
   }
 
   /**
-   * Build and cache the graph when explicitly requested. The TypeScript AER
+   * Build and cache the graph when explicitly requested. The TypeScript agent sandbox
    * intentionally leaves construction on the existing lazy `/execute` path:
    * this synchronous builder cannot run during standby warming without
    * blocking the Node event loop and server health.
@@ -1062,7 +1062,7 @@ export class App extends BaseApp {
    *
    * Async because the per-project store-DB name is resolved against the live
    * cluster (an async listDatabases round trip in the Node driver) before the
-   * query plugin and checkpointer are wired, so AER writes land in the same
+   * query plugin and checkpointer are wired, so agent sandbox writes land in the same
    * database the OE reads. The synchronous framework hooks are still registered
    * before the first `await`, preserving their ordering relative to startup.
    */
@@ -1226,8 +1226,8 @@ export class App extends BaseApp {
   /**
    * Wrap a LangChain LLM for audited I/O through the Orchestration Engine.
    *
-   * In AER mode the LLM is wrapped in `SecureWrappedLLM`. In TOOL mode the raw
-   * LLM is returned unwrapped (the tool pod is the execution end of the chain).
+   * In agent sandbox mode the LLM is wrapped in `SecureWrappedLLM`. In tool sandbox mode the raw
+   * LLM is returned unwrapped (the tool sandbox is the execution end of the chain).
    *
    * For agents with a single LLM, call without `llmId`. For agents with
    * multiple LLMs every call must supply a unique `llmId`:
@@ -1259,7 +1259,7 @@ export class App extends BaseApp {
   /**
    * Get the platform checkpointer for LangGraph.
    *
-   * Lazily constructs and wraps a `MongoDBSaver` on first call in AER mode.
+   * Lazily constructs and wraps a `MongoDBSaver` on first call in agent sandbox mode.
    * Native sessions use that saver through the request-scoped platform
    * wrapper. The underlying `MongoClient` is closed by `App.close()`.
    *
@@ -1342,8 +1342,8 @@ export class App extends BaseApp {
    *
    * Registration and wrapping are separate decisions; see the body.
    *
-   * The model passed here is not compared against the registered one: in AER
-   * mode `app.llm()` registers the unwrapped model and returns a
+   * The model passed here is not compared against the registered one: in agent
+   * sandbox mode `app.llm()` registers the unwrapped model and returns a
    * `SecureWrappedLLM`, so the two are never the same object and an identity
    * check would reject correct code. The registry proves the id is taken, not
    * that this argument is the wrapped form of it.
@@ -1366,7 +1366,7 @@ export class App extends BaseApp {
   }
 
   /**
-   * Build a deepagents graph pre-wired for Atlas Agent Engine AER.
+   * Build a deepagents graph pre-wired for the Atlas Agent Engine agent sandbox.
    *
    * Wraps `llm` in `SecureWrappedLLM`, resolves relative skill paths, validates
    * the subagent tree (string models are rejected — they would bypass OE
@@ -1495,7 +1495,7 @@ export class App extends BaseApp {
   /**
    * Get wrapped tools for LangGraph's `ToolNode`.
    *
-   * In AER mode, every tool is wrapped with `SecureToolWrapper` (via
+   * In agent sandbox mode, every tool is wrapped with `SecureToolWrapper` (via
    * `createSecureToolFunction`) so executions route through OE for logging
    * and policy enforcement. In other modes, the raw LangChain tools are
    * returned unchanged.
@@ -1615,11 +1615,11 @@ export class App extends BaseApp {
    *
    * Call it when the agent is done with the session. The current turn keeps
    * running and returns its result normally; once it completes, the platform
-   * cancels any live sub-agent runs and releases the session's AER and tool
-   * pods instead of holding them until the idle timeout expires.
+   * cancels any live sub-agent runs and releases the session's agent and tool
+   * sandboxes instead of holding them until the idle timeout expires.
    *
    * Safe to call more than once: the first call returns "requested", later
-   * ones "already_requested". Outside an agent run (local scripts, tool pods)
+   * ones "already_requested". Outside an agent run (local scripts, tool sandboxes)
    * there is no session to finish and the call returns "unavailable" without
    * throwing. Calling it after the turn has already ended - e.g. from a
    * setTimeout or a floating promise scheduled during the turn but resolving

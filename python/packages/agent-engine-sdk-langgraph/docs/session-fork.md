@@ -21,7 +21,7 @@ OE-owned branch directly from fenced scratch. Both are used by:
 
 1. In-app `graph.update_state` / `aupdate_state` (wrapped when the
    `LangGraphBaseAgent` is constructed)
-2. The AER fork plugin (HTTP registration is a follow-up)
+2. The agent sandbox fork plugin (HTTP registration is a follow-up)
 
 Empty-thread native `update_state` remains ordinary checkpoint initialization.
 A native dest patch after copy is not intercepted either: dest config has no
@@ -29,13 +29,13 @@ source `request_context`.
 
 In-app `update_state` fork uses the default `session_id:workspace_id`
 thread key so the destination `session_id` is recoverable. Custom
-`@app.resolve_thread_id` is rejected on that path; use the AER fork
+`@app.resolve_thread_id` is rejected on that path; use the agent sandbox fork
 plugin when a custom key is required.
 
 CreateBranch is posted with the **in-flight** source execution id. OE
 binds the LangGraph branch point to that session's latest **completed**
 native checkpoint (the wrap pins `checkpoint_id` to that root). Roll
-that OE before the new AER/SDK: the adapter now sends `checkpoint_id`,
+that OE before the new runner/SDK: the adapter now sends `checkpoint_id`,
 and an old OE returns HTTP 400 for unknown fields. Omitting the field
 does not help in-app fork during a live turn — old OE still rejects a
 running source. The copy replay plan is validated before CreateBranch.

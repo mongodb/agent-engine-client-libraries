@@ -131,11 +131,27 @@ const MISSING_TOOL_RESULT_TEMPLATE = (toolName: string): string =>
  * - Anything else → returned as-is (the proxy will log and skip if it can't
  *   make sense of it, matching pre-existing behavior).
  */
+/**
+ * Carry a tool's `defer_loading` extra onto its serialized dict.
+ *
+ * `convertToOpenAITool` keeps only the call schema, so a deferred tool would reach
+ * the Tool Pod as an ordinary one. Only a boolean `true` is forwarded: `extras` is
+ * agent-controlled and reaches a provider request.
+ */
+function withDeferLoading<T extends object>(tool: object, converted: T): T {
+  const extras = (tool as { extras?: unknown }).extras;
+  const deferred =
+    extras !== null &&
+    typeof extras === "object" &&
+    (extras as Record<string, unknown>)["defer_loading"] === true;
+  return deferred ? { ...converted, defer_loading: true } : converted;
+}
+
 function normalizeBoundTool(tool: unknown): unknown {
   if (tool instanceof LLMToolSchema) return tool;
   if (isLangChainTool(tool)) {
     try {
-      return convertToOpenAITool(tool);
+      return withDeferLoading(tool, convertToOpenAITool(tool));
     } catch (err) {
       logger.warn(
         { err: err instanceof Error ? err.message : String(err) },

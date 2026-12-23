@@ -34,7 +34,7 @@ import {
   normalizeContent,
   normalizeToolCallArgs,
 } from "@mongodb-js/agent-engine-runner-shared";
-import { prepareProviderCall } from "./provider_call.js";
+import { prepareProviderCall, prepareTools } from "./provider_call.js";
 
 // ---------------------------------------------------------------------------
 // Minimal contract for the underlying LangChain chat model
@@ -82,7 +82,10 @@ export class LangChainLLMAdapter implements BaseLLM {
   ) {
     const serializedTools =
       tools && tools.length > 0
-        ? tools.map((tool) => tool.toLangchainDict())
+        ? prepareTools(
+            llm,
+            tools.map((tool) => tool.toLangchainDict()),
+          )
         : undefined;
     if (serializedTools) {
       if (typeof llm.bindTools !== "function") {

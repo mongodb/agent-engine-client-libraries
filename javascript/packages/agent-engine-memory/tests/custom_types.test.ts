@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Memory } from "../src/memory.js";
 import {
@@ -8,6 +8,10 @@ import {
 } from "../src/errors.js";
 import { fakeFetch } from "./helpers.js";
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("Memory.save (custom types)", () => {
   it("posts to the project-scoped types route with bearer auth", async () => {
     const { fetchImpl, calls } = fakeFetch([
@@ -16,6 +20,7 @@ describe("Memory.save (custom types)", () => {
         json: {
           id: "m1",
           type: "tickets",
+          metadata: { "profile.tier": "gold" },
           tags: { "profile.tier": "gold" },
           has_embedding: true,
         },
@@ -28,7 +33,7 @@ describe("Memory.save (custom types)", () => {
       fetchImpl,
     });
     const r = await mem.save("tickets", "c", {
-      tags: { profile: { tier: "gold" } },
+      metadata: { profile: { tier: "gold" } },
     });
     expect(calls[0].url).toBe(
       "https://gw.test/api/v1/projects/p1/memory/types/tickets",
@@ -36,9 +41,60 @@ describe("Memory.save (custom types)", () => {
     expect(calls[0].headers.Authorization).toBe("Bearer secret");
     expect(calls[0].body).toEqual({
       content: "c",
+      metadata: { profile: { tier: "gold" } },
+    });
+    expect(r.metadata["profile.tier"]).toBe("gold");
+    expect(r.tags).toEqual(r.metadata);
+  });
+
+  it("reads metadata from a platform that answers with tags only", async () => {
+    const { fetchImpl } = fakeFetch([
+      {
+        status: 201,
+        json: {
+          id: "m1",
+          type: "tickets",
+          tags: { queue: "billing" },
+          has_embedding: true,
+        },
+      },
+    ]);
+    const mem = new Memory({ baseUrl: "https://gw.test", fetchImpl });
+    const r = await mem.save("tickets", "c");
+    expect(r.metadata).toEqual({ queue: "billing" });
+  });
+
+  it("sends the deprecated tags option unchanged and warns once", async () => {
+    // A platform that predates the metadata fields accepts only tags.
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const { fetchImpl, calls } = fakeFetch([
+      {
+        status: 201,
+        json: { id: "m1", type: "tickets", tags: {}, has_embedding: true },
+      },
+    ]);
+    const mem = new Memory({ baseUrl: "https://gw.test", fetchImpl });
+    await mem.save("tickets", "c", { tags: { profile: { tier: "gold" } } });
+    expect(calls[0].body).toEqual({
+      content: "c",
       tags: { profile: { tier: "gold" } },
     });
-    expect(r.tags["profile.tier"]).toBe("gold");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("use metadata"), {
+      type: "DeprecationWarning",
+      code: "AE_MEMORY_TAGS_DEPRECATED",
+    });
+    const warnings = warn.mock.calls.length;
+    await mem.save("tickets", "c", { tags: { queue: "billing" } });
+    expect(warn.mock.calls.length).toBe(warnings);
+  });
+
+  it("rejects metadata together with the deprecated tags", async () => {
+    const { fetchImpl, calls } = fakeFetch([]);
+    const mem = new Memory({ baseUrl: "https://gw.test", fetchImpl });
+    await expect(
+      mem.save("tickets", "c", { metadata: { a: "x" }, tags: { a: "x" } }),
+    ).rejects.toThrow("not both");
+    expect(calls).toHaveLength(0);
   });
 
   it("rejects built-in type names before any HTTP call", async () => {
@@ -50,31 +106,119 @@ describe("Memory.save (custom types)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("rejects bad tag syntax before any HTTP call", async () => {
+  it("rejects bad metadata syntax before any HTTP call", async () => {
     const { fetchImpl, calls } = fakeFetch([]);
     const mem = new Memory({ baseUrl: "https://gw.test", fetchImpl });
     await expect(
-      mem.save("tickets", "c", { tags: { "a.b.c": "x" } }),
+      mem.save("tickets", "c", { metadata: { "a.b.c": "x" } }),
     ).rejects.toThrow(MemoryClientError);
     expect(calls).toHaveLength(0);
   });
 });
 
 describe("Memory.retrieve (custom types)", () => {
-  it("posts query/tags/top_k to the flat OE retrieve route", async () => {
+  it("posts query/metadata_filter/top_k to the flat OE retrieve route", async () => {
     const { fetchImpl, calls } = fakeFetch([
       { json: { results: [], count: 0 } },
     ]);
     const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
-    await mem.retrieve("tickets", "q", { tags: { open: true }, topK: 5 });
+    await mem.retrieve("tickets", "q", {
+      metadataFilter: { "metadata.open": true },
+      topK: 5,
+    });
     expect(calls[0].url).toBe(
       "http://oe.test/api/v1/memory/types/tickets/retrieve",
     );
     expect(calls[0].body).toEqual({
       query: "q",
-      tags: { open: true },
+      metadata_filter: { "metadata.open": true },
       top_k: 5,
     });
+  });
+
+  it("sends the deprecated tags filter unchanged and warns", async () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const { fetchImpl, calls } = fakeFetch([
+      { json: { results: [], count: 0 } },
+    ]);
+    const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
+    await mem.retrieve("tickets", "q", { tags: { open: true } });
+    expect(calls[0].body).toEqual({
+      query: "q",
+      tags: { open: true },
+      top_k: 10,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("use metadataFilter"),
+      { type: "DeprecationWarning", code: "AE_MEMORY_TAGS_DEPRECATED" },
+    );
+  });
+
+  it("checks a metadata.__proto__ filter key like any other key", async () => {
+    const { fetchImpl, calls } = fakeFetch([]);
+    const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
+    const metadataFilter = JSON.parse(
+      '{"metadata.__proto__": {"a": {"b": 1}}}',
+    );
+    await expect(
+      mem.retrieve("tickets", "q", { metadataFilter }),
+    ).rejects.toThrow("nesting is at most one level deep");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects metadataFilter together with the deprecated tags", async () => {
+    const { fetchImpl, calls } = fakeFetch([]);
+    const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
+    await expect(
+      mem.retrieve("tickets", "q", {
+        metadataFilter: { "metadata.a": "x" },
+        tags: { a: "x" },
+      }),
+    ).rejects.toThrow("not both");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a filter key without the metadata prefix before any HTTP call", async () => {
+    const { fetchImpl, calls } = fakeFetch([]);
+    const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
+    await expect(
+      mem.retrieve("tickets", "q", { metadataFilter: { open: true } }),
+    ).rejects.toThrow(
+      "metadata_filter key 'open' must be written as metadata.<key>",
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("maps a platform that refuses the metadata fields to an unsupported-platform error", async () => {
+    const refusal = (field: string) => ({
+      status: 422,
+      json: {
+        detail: [
+          {
+            type: "extra_forbidden",
+            loc: ["body", field],
+            msg: "Extra inputs are not permitted",
+          },
+        ],
+      },
+    });
+    const { fetchImpl } = fakeFetch([
+      refusal("metadata"),
+      refusal("metadata_filter"),
+      refusal("content"),
+    ]);
+    const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
+    await expect(
+      mem.save("tickets", "c", { metadata: { open: true } }),
+    ).rejects.toThrow("newer platform release");
+    await expect(
+      mem.retrieve("tickets", "q", {
+        metadataFilter: { "metadata.open": true },
+      }),
+    ).rejects.toThrow("newer platform release");
+    await expect(mem.save("tickets", "c")).rejects.toThrow(
+      MemoryBadRequestError,
+    );
   });
 
   it("maps a bare 404 to a clear unsupported-platform error", async () => {
@@ -133,7 +277,7 @@ describe("feature-flag-off 400 handling", () => {
     ]);
     const mem = new Memory({ baseUrl: "http://oe.test", fetchImpl });
     const err = await mem
-      .save("tickets", "c", { tags: { urgent: "true" } })
+      .save("tickets", "c", { metadata: { urgent: "true" } })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(MemoryBadRequestError);
     expect((err as Error).message).toContain("is not declared");
@@ -165,6 +309,7 @@ describe("server score field", () => {
     const r = await mem.retrieve("tickets", "q");
     expect(r.count).toBe(1);
     expect(r.results[0]).not.toHaveProperty("score");
+    expect(r.results[0].metadata).toEqual({ queue: "billing" });
     expect(r.results[0].tags).toEqual({ queue: "billing" });
   });
 });

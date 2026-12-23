@@ -226,7 +226,7 @@ class LangGraphBaseAgent(BaseAgent):
     """LangGraph adapter implementing the BaseAgent protocol.
 
     Wraps a LangGraph CompiledGraph and provides the framework-neutral
-    invoke/stream interface that the AER expects.
+    invoke/stream interface that the agent sandbox expects.
 
     This adapter handles:
     - Converting AgentInput to LangGraph state format (with HumanMessage)

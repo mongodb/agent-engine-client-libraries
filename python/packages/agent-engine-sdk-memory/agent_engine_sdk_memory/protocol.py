@@ -325,8 +325,9 @@ class MemoryCrudClient(Protocol):
         *,
         memory_type: str,
         content: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
         contextual_metadata: dict[str, Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemorySaveResult:
         """Save a custom-type memory. Identity is stamped by the platform."""
         ...
@@ -336,8 +337,9 @@ class MemoryCrudClient(Protocol):
         *,
         memory_type: str,
         query: str,
-        tags: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
         top_k: int = 10,
+        tags: Mapping[str, Any] | None = None,
     ) -> CustomMemoryRetrieveResult:
         """Retrieve custom-type memories. Identity is stamped by the platform."""
         ...

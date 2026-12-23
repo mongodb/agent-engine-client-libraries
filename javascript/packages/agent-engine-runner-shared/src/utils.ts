@@ -45,6 +45,25 @@ export function getRuntimeMode(): RuntimeMode {
   return resolved;
 }
 
+/**
+ * Whether this process runs in the agent sandbox.
+ *
+ * Model calls made through the SDK run in the tool sandbox, so an agent can
+ * give the provider key to the tool sandbox only. Code that builds an LLM
+ * client runs in both sandboxes; it can use this to skip its missing-key check
+ * here and keep that check everywhere else.
+ *
+ * Returns false when RUNNER_MODE is unset or unknown, as in a plain local run
+ * outside the runtime, so a missing key still fails there.
+ */
+export function inAgentSandbox(): boolean {
+  try {
+    return getRuntimeMode() === RuntimeMode.AER;
+  } catch {
+    return false;
+  }
+}
+
 // =============================================================================
 // Platform-owned environment variables
 // =============================================================================
@@ -103,10 +122,6 @@ const PLATFORM_ENV_VARS: ReadonlySet<string> = new Set([
   // Operator-stamped MaaS observability identity (keep in sync with
   // utils.py's `_PLATFORM_ENV_VARS`).
   "AGENT_ENGINE_ENVIRONMENT",
-  // Debug-mode state stamped by the operator's local-only debug mode. Platform
-  // plumbing that tenant-config interpolation must not see or substitute.
-  "MDBAE_LOCAL_MODE",
-  "MDBAE_LOCAL_PORT",
   // Platform LLM provider credentials. Read by the standalone memory server
   // for extraction-pipeline provider detection, but potentially present in
   // any runtime container.

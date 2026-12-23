@@ -568,18 +568,21 @@ retrieve(
 
 Retrieve memories of a declared custom type by semantic query.
 
-Filters are exact-match equality on declared tag keys; result ordering
-may improve between releases and is not contractual. One type per call.
+Filters are exact-match equality on declared metadata keys; result
+ordering may improve between releases and is not contractual. One type
+per call. Each `metadataFilter` key is a full path, so a key declared as
+`tier` is filtered as `{ "metadata.tier": "gold" }`.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `memoryType` | `string` |
-| `query` | `string` |
-| `options?` | \{ `tags?`: [`TagMap`](#api-tagmap) \| `null`; `topK?`: `number`; \} |
-| `options.tags?` | [`TagMap`](#api-tagmap) \| `null` |
-| `options.topK?` | `number` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `memoryType` | `string` | - |
+| `query` | `string` | - |
+| `options?` | \{ `metadataFilter?`: [`TagMap`](#api-tagmap) \| `null`; `tags?`: [`TagMap`](#api-tagmap) \| `null`; `topK?`: `number`; \} | - |
+| `options.metadataFilter?` | [`TagMap`](#api-tagmap) \| `null` | - |
+| `options.tags?` | [`TagMap`](#api-tagmap) \| `null` | **Deprecated** Use `metadataFilter`. These keys have no `metadata.` prefix. Sent to the platform unchanged. |
+| `options.topK?` | `number` | - |
 
 **Returns**
 
@@ -600,6 +603,7 @@ save(
 ): Promise<{
   has_embedding: boolean;
   id: string;
+  metadata: Record<string, string | number | boolean>;
   tags: Record<string, string | number | boolean>;
   type: string;
 }>;
@@ -608,26 +612,28 @@ save(
 Save a memory of a declared custom type.
 
 The platform stamps identity (org, project, user) and enforces the
-type's declared tag schema; this method validates only tag syntax
-client-side so mistakes fail fast with server-matching messages.
+type's declared metadata keys; this method validates only metadata
+syntax client-side so mistakes fail fast with server-matching messages.
 Built-in types (semantic, episodic, taxonomic, procedural) are
 rejected — use their dedicated methods.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `memoryType` | `string` |
-| `content` | `string` |
-| `options?` | \{ `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `tags?`: [`TagMap`](#api-tagmap) \| `null`; \} |
-| `options.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `options.tags?` | [`TagMap`](#api-tagmap) \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `memoryType` | `string` | - |
+| `content` | `string` | - |
+| `options?` | \{ `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `metadata?`: [`TagMap`](#api-tagmap) \| `null`; `tags?`: [`TagMap`](#api-tagmap) \| `null`; \} | - |
+| `options.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `options.metadata?` | [`TagMap`](#api-tagmap) \| `null` | - |
+| `options.tags?` | [`TagMap`](#api-tagmap) \| `null` | **Deprecated** Use `metadata`. Sent to the platform unchanged. |
 
 **Returns**
 
 `Promise`\<\{
   `has_embedding`: `boolean`;
   `id`: `string`;
+  `metadata`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `tags`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `type`: `string`;
 \}\>
@@ -1236,6 +1242,7 @@ Optional: release underlying resources.
 createCustom(args): Promise<{
   has_embedding: boolean;
   id: string;
+  metadata: Record<string, string | number | boolean>;
   tags: Record<string, string | number | boolean>;
   type: string;
 }>;
@@ -1245,19 +1252,21 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} |
-| `args.content` | `string` |
-| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.memoryType` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `metadata?`: `Record`\<`string`, `unknown`\> \| `null`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} | - |
+| `args.content` | `string` | - |
+| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.memoryType` | `string` | - |
+| `args.metadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous name of `metadata`, sent unchanged. |
 
 **Returns**
 
 `Promise`\<\{
   `has_embedding`: `boolean`;
   `id`: `string`;
+  `metadata`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `tags`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `type`: `string`;
 \}\>
@@ -1801,13 +1810,14 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `memoryType`: `string`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} |
-| `args.memoryType` | `string` |
-| `args.query` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.topK?` | `number` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `memoryType`: `string`; `metadataFilter?`: `Record`\<`string`, `unknown`\> \| `null`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} | - |
+| `args.memoryType` | `string` | - |
+| `args.metadataFilter?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.query` | `string` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous filter form, sent unchanged. |
+| `args.topK?` | `number` | - |
 
 **Returns**
 
@@ -2368,6 +2378,7 @@ Optional: release underlying resources.
 createCustom(args): Promise<{
   has_embedding: boolean;
   id: string;
+  metadata: Record<string, string | number | boolean>;
   tags: Record<string, string | number | boolean>;
   type: string;
 }>;
@@ -2377,19 +2388,21 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} |
-| `args.content` | `string` |
-| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.memoryType` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `metadata?`: `Record`\<`string`, `unknown`\> \| `null`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} | - |
+| `args.content` | `string` | - |
+| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.memoryType` | `string` | - |
+| `args.metadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous name of `metadata`, sent unchanged. |
 
 **Returns**
 
 `Promise`\<\{
   `has_embedding`: `boolean`;
   `id`: `string`;
+  `metadata`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `tags`: `Record`\<`string`, `string` \| `number` \| `boolean`\>;
   `type`: `string`;
 \}\>
@@ -2809,13 +2822,14 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `memoryType`: `string`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} |
-| `args.memoryType` | `string` |
-| `args.query` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.topK?` | `number` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `memoryType`: `string`; `metadataFilter?`: `Record`\<`string`, `unknown`\> \| `null`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} | - |
+| `args.memoryType` | `string` | - |
+| `args.metadataFilter?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.query` | `string` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous filter form, sent unchanged. |
+| `args.topK?` | `number` | - |
 
 **Returns**
 
@@ -3562,15 +3576,16 @@ const CreateTaxonomicResultSchema: ZodObject<{
 ```ts
 const CustomMemoryRetrieveResultSchema: ZodObject<{
   count: ZodNumber;
-  results: ZodArray<ZodObject<{
+  results: ZodArray<ZodPreprocess<ZodObject<{
      agent_id: ZodOptional<ZodNullable<ZodString>>;
      content: ZodString;
      contextual_metadata: ZodOptional<ZodNullable<ZodRecord<ZodString, ZodUnknown>>>;
      id: ZodString;
+     metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
      tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
      type: ZodString;
      user_id: ZodOptional<ZodNullable<ZodString>>;
-  }, $strip>>;
+  }, $strip>>>;
 }, $strip>;
 ```
 
@@ -3581,12 +3596,13 @@ const CustomMemoryRetrieveResultSchema: ZodObject<{
 ### CustomMemorySaveResultSchema
 
 ```ts
-const CustomMemorySaveResultSchema: ZodObject<{
+const CustomMemorySaveResultSchema: ZodPreprocess<ZodObject<{
   has_embedding: ZodBoolean;
   id: ZodString;
+  metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   type: ZodString;
-}, $strip>;
+}, $strip>>;
 ```
 
 ***
@@ -3653,15 +3669,16 @@ Source type for memory chunks.
 ### RetrievedCustomMemorySchema
 
 ```ts
-const RetrievedCustomMemorySchema: ZodObject<{
+const RetrievedCustomMemorySchema: ZodPreprocess<ZodObject<{
   agent_id: ZodOptional<ZodNullable<ZodString>>;
   content: ZodString;
   contextual_metadata: ZodOptional<ZodNullable<ZodRecord<ZodString, ZodUnknown>>>;
   id: ZodString;
+  metadata: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   tags: ZodRecord<ZodString, ZodUnion<readonly [ZodString, ZodNumber, ZodBoolean]>>;
   type: ZodString;
   user_id: ZodOptional<ZodNullable<ZodString>>;
-}, $strip>;
+}, $strip>>;
 ```
 
 ***

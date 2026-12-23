@@ -499,6 +499,7 @@
   - [captureException()](#api-captureexception)
   - [captureMessage()](#api-capturemessage)
   - [checkDecision()](#api-checkdecision)
+  - [checkMcpLock()](#api-checkmcplock)
   - [childOperationBoundaryScope()](#api-childoperationboundaryscope)
   - [clearWorkflowAdapter()](#api-clearworkflowadapter)
   - [closeSessionFinish()](#api-closesessionfinish)
@@ -582,6 +583,7 @@
   - [getWorkflowAdapter()](#api-getworkflowadapter)
   - [guardrailReviewWaitId()](#api-guardrailreviewwaitid)
   - [hasNamedLlms()](#api-hasnamedllms)
+  - [inAgentSandbox()](#api-inagentsandbox)
   - [initErrorReporting()](#api-initerrorreporting)
   - [inSpawnedTask()](#api-inspawnedtask)
   - [installStructuredLogging()](#api-installstructuredlogging)
@@ -873,7 +875,7 @@ const SUBAGENT_START: "subagent_start" = "subagent_start";
 const TEXT: "text" = "text";
 ```
 
-Wire-protocol constants for AER → OE stream chunks.
+Wire-protocol constants for agent sandbox → OE stream chunks.
 
 Centralized so a typo in one site can't silently desync the consumer.
 Values are stable strings forwarded verbatim through OE to the API gateway
@@ -1464,6 +1466,7 @@ new AppBoundCrudClient(): AppBoundCrudClient;
 createCustom(args): Promise<{
   has_embedding: boolean;
   id: string;
+  metadata: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>;
   tags: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>;
   type: string;
 }>;
@@ -1473,19 +1476,21 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} |
-| `args.content` | `string` |
-| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.memoryType` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `content`: `string`; `contextualMetadata?`: `Record`\<`string`, `unknown`\> \| `null`; `memoryType`: `string`; `metadata?`: `Record`\<`string`, `unknown`\> \| `null`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; \} | - |
+| `args.content` | `string` | - |
+| `args.contextualMetadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.memoryType` | `string` | - |
+| `args.metadata?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous name of `metadata`, sent unchanged. |
 
 **Returns**
 
 `Promise`\<\{
   `has_embedding`: `boolean`;
   `id`: `string`;
+  `metadata`: `z.ZodRecord`\<`z.ZodString`, `z.ZodUnion`\<readonly \[`z.ZodString`, `z.ZodNumber`, `z.ZodBoolean`\]\>\>;
   `tags`: `z.ZodRecord`\<`z.ZodString`, `z.ZodUnion`\<readonly \[`z.ZodString`, `z.ZodNumber`, `z.ZodBoolean`\]\>\>;
   `type`: `string`;
 \}\>
@@ -1977,13 +1982,14 @@ Identity is stamped by the platform.
 
 **Parameters**
 
-| Parameter | Type |
-| :------ | :------ |
-| `args` | \{ `memoryType`: `string`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} |
-| `args.memoryType` | `string` |
-| `args.query` | `string` |
-| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` |
-| `args.topK?` | `number` |
+| Parameter | Type | Description |
+| :------ | :------ | :------ |
+| `args` | \{ `memoryType`: `string`; `metadataFilter?`: `Record`\<`string`, `unknown`\> \| `null`; `query`: `string`; `tags?`: `Record`\<`string`, `unknown`\> \| `null`; `topK?`: `number`; \} | - |
+| `args.memoryType` | `string` | - |
+| `args.metadataFilter?` | `Record`\<`string`, `unknown`\> \| `null` | - |
+| `args.query` | `string` | - |
+| `args.tags?` | `Record`\<`string`, `unknown`\> \| `null` | **Deprecated** The previous filter form, sent unchanged. |
+| `args.topK?` | `number` | - |
 
 **Returns**
 
@@ -2568,7 +2574,7 @@ Return the single outbound host declared by this connector.
 get registrationMetadata(): ConnectorRegistrationMetadata;
 ```
 
-Return detached AER/Tool Pod policy, with delegated binding outside the schema.
+Return detached agent/tool sandbox policy, with delegated binding outside the schema.
 
 **Returns**
 
@@ -2850,7 +2856,7 @@ Error.constructor
 
 ### ConnectorToolRegistration
 
-One connector tool and the Tool Pod callable bound to its executor.
+One connector tool and the tool sandbox callable bound to its executor.
 
 <a id="api-constructor-14"></a>
 
@@ -3358,7 +3364,7 @@ Error.constructor
 | Property | Modifier | Type | Description |
 | :------ | :------ | :------ | :------ |
 | <a id="api-property-error-1"></a> `error` | `readonly` | `string` | - |
-| <a id="api-property-error_code"></a> `error_code?` | `readonly` | `string` | Machine-readable classification the tool pod stamped on the failure (e.g. a provider credential rejection), when it did. Travels to the OE/UI on the ERROR chunk metadata instead of the generic invocation code so consumers can classify without string-matching prose. |
+| <a id="api-property-error_code"></a> `error_code?` | `readonly` | `string` | Machine-readable classification the tool sandbox stamped on the failure (e.g. a provider credential rejection), when it did. Travels to the OE/UI on the ERROR chunk metadata instead of the generic invocation code so consumers can classify without string-matching prose. |
 | <a id="api-property-source"></a> `source?` | `readonly` | `string` | Invoke-owner attribution. Only `"llm"` means the provider failed. |
 
 ***
@@ -3844,7 +3850,8 @@ new LLMToolSchema(data): LLMToolSchema;
 
 | Parameter | Type |
 | :------ | :------ |
-| `data` | \{ `description?`: `string`; `function?`: [`JsonValue`](#api-jsonvalue); `name?`: `string`; `parameters?`: [`JsonValue`](#api-jsonvalue); `strict?`: `boolean`; `type?`: `string`; \} |
+| `data` | \{ `defer_loading?`: `boolean`; `description?`: `string`; `function?`: [`JsonValue`](#api-jsonvalue); `name?`: `string`; `parameters?`: [`JsonValue`](#api-jsonvalue); `strict?`: `boolean`; `type?`: `string`; \} |
+| `data.defer_loading?` | `boolean` |
 | `data.description?` | `string` |
 | `data.function?` | [`JsonValue`](#api-jsonvalue) |
 | `data.name?` | `string` |
@@ -3860,6 +3867,7 @@ new LLMToolSchema(data): LLMToolSchema;
 
 | Property | Modifier | Type |
 | :------ | :------ | :------ |
+| <a id="api-property-defer_loading"></a> `defer_loading?` | `readonly` | `boolean` |
 | <a id="api-property-description"></a> `description?` | `readonly` | `string` |
 | <a id="api-property-function"></a> `function?` | `readonly` | [`JsonValue`](#api-jsonvalue) |
 | <a id="api-property-name-3"></a> `name?` | `readonly` | `string` |
@@ -3877,7 +3885,10 @@ new LLMToolSchema(data): LLMToolSchema;
 toLangchainDict(): Record<string, JsonValue>;
 ```
 
-Returns the schema in the shape LangChain bind_tools expects.
+Returns the canonical `{name, description, parameters, ...}` schema.
+
+Provider-specific shapes are applied where the client is known, in the
+Tool Pod's `prepareTools`; this dict is client-neutral.
 
 **Returns**
 
@@ -4302,10 +4313,10 @@ NullExecutionCallback.onNodeSuspend
 
 ### OperationalStepAllocator
 
-Process-local operational step_number mint for one AER execution.
+Process-local operational step_number mint for one agent sandbox execution.
 
 Shared by SecureToolWrapper and SecureLLMProxy so parallel tools and LLM
-calls cannot collide under a single AER. Not a multi-OE authority.
+calls cannot collide under a single agent sandbox. Not a multi-OE authority.
 Node's single-threaded event loop makes a plain counter
 safe across concurrent async tasks as long as minting stays synchronous
 before the first await.
@@ -4721,7 +4732,7 @@ new RuntimeAgentConfig(init?): RuntimeAgentConfig;
 | `init.connectors?` | `object`[] | - |
 | `init.entrypoint?` | `string` \| `null` | - |
 | `init.features?` | \{ `deep_agent`: `boolean` \| `null`; `durable_workflow`: `boolean` \| `null`; `guardrails`: `boolean` \| `null`; `memory`: `boolean` \| `null`; `playground`: `boolean` \| `null`; `use_custom_parser`: `boolean` \| `null`; \} | - |
-| `init.features.deep_agent` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the Tool Pod's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their Tool Pod. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
+| `init.features.deep_agent` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the tool sandbox's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their tool sandbox. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
 | `init.features.durable_workflow` | `boolean` \| `null` | Opt-in for OE-owned durable workflow. Omitted or false means the agent stays on native checkpoints; only an explicit true opts in. When set, OE uses this flag with the advertised language to sticky-assign the session's workflow authority. |
 | `init.features.guardrails` | `boolean` \| `null` | Whether guardrails are enforced for this agent at runtime. `null` (the default) means omitted, letting the runtime fall back to legacy behavior. |
 | `init.features.memory` | `boolean` \| `null` | - |
@@ -4748,7 +4759,7 @@ new RuntimeAgentConfig(init?): RuntimeAgentConfig;
 | <a id="api-property-connectors-1"></a> `connectors` | `readonly` | `object`[] | Connector authoring files materialized at startup. |
 | <a id="api-property-entrypoint"></a> `entrypoint` | `readonly` | `string` \| `null` | - |
 | <a id="api-property-features"></a> `features` | `readonly` | `object` | - |
-| `features.deep_agent` | `public` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the Tool Pod's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their Tool Pod. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
+| `features.deep_agent` | `public` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the tool sandbox's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their tool sandbox. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
 | `features.durable_workflow` | `public` | `boolean` \| `null` | Opt-in for OE-owned durable workflow. Omitted or false means the agent stays on native checkpoints; only an explicit true opts in. When set, OE uses this flag with the advertised language to sticky-assign the session's workflow authority. |
 | `features.guardrails` | `public` | `boolean` \| `null` | Whether guardrails are enforced for this agent at runtime. `null` (the default) means omitted, letting the runtime fall back to legacy behavior. |
 | `features.memory` | `public` | `boolean` \| `null` | - |
@@ -5005,7 +5016,7 @@ new SecureToolWrapper(
 | <a id="api-property-executionid-1"></a> `executionId` | `readonly` | `string` | `undefined` | - |
 | <a id="api-property-oeownerurl"></a> `oeOwnerUrl` | `readonly` | `string` \| `null` | `undefined` | Validated replica-specific OE owner base URL, or null. Forwarded to `reportOeResult` for the in-process (local-callback) tool-result path so settlement prefers the owning OE replica. |
 | <a id="api-property-oeurl-1"></a> `oeUrl` | `readonly` | `string` | `undefined` | - |
-| <a id="api-property-operationalsteps-1"></a> `operationalSteps` | `readonly` | [`OperationalStepSource`](#api-operationalstepsource) | `undefined` | Shared with SecureLLMProxy for this execution (single-AER assumption). |
+| <a id="api-property-operationalsteps-1"></a> `operationalSteps` | `readonly` | [`OperationalStepSource`](#api-operationalstepsource) | `undefined` | Shared with SecureLLMProxy for this execution (single-agent-sandbox assumption). |
 
 #### Accessors
 
@@ -5378,7 +5389,7 @@ registerTool(
 
 Register a raw tool function and its metadata.
 
-This stores the function for Tool Pod execution and the metadata
+This stores the function for tool sandbox execution and the metadata
 for routing decisions. It does NOT create any framework-specific
 tool objects — that is the responsibility of the framework SDK.
 
@@ -6466,20 +6477,20 @@ The subset of a response the executor needs from a transport.
 | :------ | :------ | :------ |
 | <a id="api-property-authorization"></a> `authorization` | \| \{ `expires_at?`: `number` \| `null`; `generation?`: `number` \| `null`; `resource?`: `string` \| `null`; `token`: `string`; \} \| `null` | Delegated credential injected by OE for tool execution. |
 | <a id="api-property-customheaders-1"></a> `customHeaders` | `Record`\<`string`, `string`\> \| `null` | - |
-| <a id="api-property-emitchunk"></a> `emitChunk` | ((`event`, `data`) => `Promise`\<`void`\>) \| `null` | Request-scoped sink for in-process progress emits (`emit` / `emitStep`). The AER installs one for a journaled turn so a local tool's step is sequenced and recorded on the turn's journal like every other chunk. Null everywhere else, where progress keeps its own best-effort transport. |
+| <a id="api-property-emitchunk"></a> `emitChunk` | ((`event`, `data`) => `Promise`\<`void`\>) \| `null` | Request-scoped sink for in-process progress emits (`emit` / `emitStep`). The agent sandbox installs one for a journaled turn so a local tool's step is sequenced and recorded on the turn's journal like every other chunk. Null everywhere else, where progress keeps its own best-effort transport. |
 | <a id="api-property-executionid-2"></a> `executionId` | `string` \| `null` | - |
 | <a id="api-property-executionmetadata"></a> `executionMetadata` | `Record`\<`string`, `unknown`\> \| `null` | - |
 | <a id="api-property-oeownerurl-1"></a> `oeOwnerUrl` | `string` \| `null` | Validated replica-specific OE owner callback URL, or null when the request carried none / it failed validation. Owner-preferring transports (e.g. module:progress) send here first and fall back to `oeUrl` on any owner failure. Already validated against `oeUrl` by the caller (see `server/owner_url.ts`), so consumers trust it as-is. |
 | <a id="api-property-oeurl-2"></a> `oeUrl` | `string` \| `null` | - |
-| <a id="api-property-ownerurlfailure"></a> `ownerUrlFailure` | `object` | One-way owner-failure latch: once an owner pre-attempt fails, later owner-preferring posts in this execution skip the owner URL entirely instead of re-paying the pre-attempt timeout on every emit. A nested object for the same reason as `sessionFinish`: the reference survives store spreads (e.g. [runWithSuspendRequestContext](#api-runwithsuspendrequestcontext)), a reassigned field would not. Mirrors the AER stream path's `onOwnerFailure` discard. |
+| <a id="api-property-ownerurlfailure"></a> `ownerUrlFailure` | `object` | One-way owner-failure latch: once an owner pre-attempt fails, later owner-preferring posts in this execution skip the owner URL entirely instead of re-paying the pre-attempt timeout on every emit. A nested object for the same reason as `sessionFinish`: the reference survives store spreads (e.g. [runWithSuspendRequestContext](#api-runwithsuspendrequestcontext)), a reassigned field would not. Mirrors the agent sandbox stream path's `onOwnerFailure` discard. |
 | `ownerUrlFailure.failed` | `boolean` | - |
 | <a id="api-property-payload"></a> `payload` | `Record`\<`string`, `unknown`\> \| `null` | Opaque caller-provided invocation payload (the request body beyond `message`). |
 | <a id="api-property-requestid"></a> `requestId` | `string` \| `null` | - |
-| <a id="api-property-sessionfinish"></a> `sessionFinish` | `object` | Holder for a pending session-finish request. A nested object rather than a bare boolean: the AER reads it from the frame that started the run, while agent code deep in the call chain mutates it in place — the object reference is shared across that chain, a reassigned boolean field on the store would not be. |
+| <a id="api-property-sessionfinish"></a> `sessionFinish` | `object` | Holder for a pending session-finish request. A nested object rather than a bare boolean: the agent sandbox reads it from the frame that started the run, while agent code deep in the call chain mutates it in place — the object reference is shared across that chain, a reassigned boolean field on the store would not be. |
 | `sessionFinish.closed` | `boolean` | - |
 | `sessionFinish.requested` | `boolean` | - |
 | <a id="api-property-sessionid"></a> `sessionId` | `string` \| `null` | - |
-| <a id="api-property-signal-1"></a> `signal` | `AbortSignal` \| `null` | Execution-wide abort signal (fires when the OE drains the execution). Combined into in-flight OE/LLM fetches via [withExecutionSignal](#api-withexecutionsignal) so a drain cancels active network I/O instead of leaving it to run. Null outside an AER execution (e.g. a single Tool Pod call). |
+| <a id="api-property-signal-1"></a> `signal` | `AbortSignal` \| `null` | Execution-wide abort signal (fires when the OE drains the execution). Combined into in-flight OE/LLM fetches via [withExecutionSignal](#api-withexecutionsignal) so a drain cancels active network I/O instead of leaving it to run. Null outside an agent sandbox execution (e.g. a single tool sandbox call). |
 | <a id="api-property-suspendrequest"></a> `suspendRequest` | `object` | Out-of-band suspend signal. Only the author-facing `suspendPayloadToJson` writes it, so untrusted tool-result content — which cannot reach this process-local frame — can never forge a HITL suspend. A nested holder for the same reason as `sessionFinish`: a tool offloaded to a worker thread mutates the shared object, not a reassigned store field. |
 | `suspendRequest.payload` | `Record`\<`string`, `unknown`\> \| `null` | - |
 | <a id="api-property-traceid"></a> `traceId` | `string` \| `null` | Platform trace ID for log correlation. |
@@ -6598,7 +6609,7 @@ optional warmUp(): void;
 ```
 
 Build the agent graph before first use when explicitly requested. The
-TypeScript AER does not call this synchronous hook during standby warming
+TypeScript agent sandbox does not call this synchronous hook during standby warming
 because doing so would block the Node event loop and server health.
 
 **Returns**
@@ -6959,7 +6970,7 @@ content blocks for multimodal content (images, documents, etc.).
 | Property | Type |
 | :------ | :------ |
 | <a id="api-property-additionalkwargs-2"></a> `additionalKwargs?` | `Record`\<`string`, [`JsonValue`](#api-jsonvalue)\> |
-| <a id="api-property-content-3"></a> `content` | \| `string` \| ( \| \{ `text`: `string`; `type`: `"text"`; \} \| \{ `mime_type?`: `string`; `type`: `"image"`; `url`: `string`; \} \| \{ `filename?`: `string`; `mime_type?`: `string`; `type`: `"document"`; `url`: `string`; \})[] |
+| <a id="api-property-content-3"></a> `content` | \| `string` \| ( \| \{ `text`: `string`; `type`: `"text"`; \} \| \{ `mime_type?`: `string`; `type`: `"image"`; `url`: `string`; \} \| \{ `filename?`: `string`; `mime_type?`: `string`; `type`: `"document"`; `url`: `string`; \} \| \{ \[`key`: `string`\]: `unknown`; `type`: `"tool_addition"`; \} \| \{ \[`key`: `string`\]: `unknown`; `type`: `"tool_removal"`; \})[] |
 | <a id="api-property-id-3"></a> `id?` | `string` |
 | <a id="api-property-iserror-1"></a> `isError?` | `boolean` |
 | <a id="api-property-name-11"></a> `name?` | `string` |
@@ -6992,10 +7003,10 @@ content blocks for multimodal content (images, documents, etc.).
 
 ### OperationalStepSource
 
-Process-local operational step_number mint for one AER execution.
+Process-local operational step_number mint for one agent sandbox execution.
 
 Shared by SecureToolWrapper and SecureLLMProxy so parallel tools and LLM
-calls cannot collide under a single AER. Not a multi-OE authority.
+calls cannot collide under a single agent sandbox. Not a multi-OE authority.
 Node's single-threaded event loop makes a plain counter
 safe across concurrent async tasks as long as minting stays synchronous
 before the first await.
@@ -8956,7 +8967,7 @@ const AERExecuteResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Response from AER /execute endpoint.
+Response from the agent sandbox /execute endpoint.
 
 Returned on normal completion, HITL suspension, or cancellation of the
 handler by a drain/teardown.
@@ -9351,7 +9362,7 @@ const ExecuteRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Request to execute an agent in AER.
+Request to execute an agent in the agent sandbox.
 
 ***
 
@@ -9510,7 +9521,7 @@ const ExecutorCallbackRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Callback from AER to OE when execution completes or suspends.
+Callback from the agent sandbox to OE when execution completes or suspends.
 
 ***
 
@@ -9713,7 +9724,7 @@ const GuardrailCheckDecisionSchema: ZodEnum<{
 }>;
 ```
 
-Decision returned by the Tool Pod guardrails evaluator.
+Decision returned by the tool sandbox guardrails evaluator.
 
 ***
 
@@ -9783,7 +9794,7 @@ const GuardrailCheckRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Request from OE to Tool Pod to evaluate selected guardrail policies.
+Request from OE to the tool sandbox to evaluate selected guardrail policies.
 
 ***
 
@@ -9813,7 +9824,7 @@ const GuardrailCheckResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Decision returned by the Tool Pod guardrails evaluator.
+Decision returned by the tool sandbox guardrails evaluator.
 
 ***
 
@@ -9884,7 +9895,7 @@ const GuardrailRuntimePolicySchema: ZodObject<{
 }, $strip>;
 ```
 
-OE-selected guardrail policy sent to the Tool Pod for evaluation.
+OE-selected guardrail policy sent to the tool sandbox for evaluation.
 
 ***
 
@@ -9920,7 +9931,7 @@ const GuardrailRuntimeStageSchema: ZodEnum<{
 }>;
 ```
 
-Runtime stage where OE is asking the Tool Pod to evaluate guardrails.
+Runtime stage where OE is asking the tool sandbox to evaluate guardrails.
 
 ***
 
@@ -10039,6 +10050,14 @@ const InterruptResultSchema: ZodObject<{
         mime_type?: ...;
         type: ...;
         url: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
       })[];
      id?: string;
      is_error?: boolean;
@@ -10097,6 +10116,14 @@ const InvokeLLMRequestArgumentsSchema: ZodPreprocess<ZodObject<{
         mime_type?: ...;
         type: ...;
         url: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
       })[];
      id?: string;
      is_error?: boolean;
@@ -10137,6 +10164,7 @@ const InvokeLLMRequestArgumentsSchema: ZodPreprocess<ZodObject<{
   stream: ZodDefault<ZodBoolean>;
   tool_choice: ZodOptional<ZodType<JsonValue, unknown, $ZodTypeInternals<JsonValue, unknown>>>;
   tools: ZodOptional<ZodArray<ZodPipe<ZodObject<{
+     defer_loading: ZodOptional<ZodBoolean>;
      description: ZodOptional<ZodString>;
      function: ZodOptional<ZodType<JsonValue, unknown, $ZodTypeInternals<..., ...>>>;
      name: ZodOptional<ZodString>;
@@ -10144,6 +10172,7 @@ const InvokeLLMRequestArgumentsSchema: ZodPreprocess<ZodObject<{
      strict: ZodOptional<ZodBoolean>;
      type: ZodOptional<ZodString>;
    }, $strip>, ZodTransform<LLMToolSchema, {
+     defer_loading?: boolean;
      description?: string;
      function?: JsonValue;
      name?: string;
@@ -10154,7 +10183,7 @@ const InvokeLLMRequestArgumentsSchema: ZodPreprocess<ZodObject<{
 }, $strip>>;
 ```
 
-Typed invoke_llm arguments forwarded through OE and tool pods.
+Typed invoke_llm arguments forwarded through OE and tool sandboxes.
 
 Python uses Pydantic aliases:
   - validation alias `stop` ↔ `stop_sequences`, serialization alias `stop`
@@ -10320,6 +10349,7 @@ const LLMPodInvokeRequestSchema: ZodPreprocess<ZodObject<{
      stream: ZodDefault<ZodBoolean>;
      tool_choice: ZodOptional<ZodType<JsonValue, unknown, $ZodTypeInternals<JsonValue, unknown>>>;
      tools: ZodOptional<ZodArray<ZodPipe<ZodObject<{
+        defer_loading: ...;
         description: ...;
         function: ...;
         name: ...;
@@ -10327,6 +10357,7 @@ const LLMPodInvokeRequestSchema: ZodPreprocess<ZodObject<{
         strict: ...;
         type: ...;
       }, $strip>, ZodTransform<LLMToolSchema, {
+        defer_loading?: ...;
         description?: ...;
         function?: ...;
         name?: ...;
@@ -10342,7 +10373,7 @@ const LLMPodInvokeRequestSchema: ZodPreprocess<ZodObject<{
 }, $strip>>;
 ```
 
-Request to invoke LLM on a tool executor pod.
+Request to invoke LLM on the tool sandbox.
 
 Python pre-validator `_normalize_flat_payload`: if `arguments` is
 missing but `execution_id` is present, treat the remaining keys as
@@ -10395,7 +10426,7 @@ const LLMPodInvokeResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Response from LLM invocation on a tool executor pod.
+Response from LLM invocation on the tool sandbox.
 
 Python `_sync_usage_with_result` is a model_validator that mutates
 `result.usage` ↔ `usage`. TS `LLMResponse.usage` is readonly, so
@@ -10456,7 +10487,7 @@ const LLMPodStreamEventSchema: ZodObject<{
 }, $strip>;
 ```
 
-SSE event emitted by a tool pod during invoke_llm streaming.
+SSE event emitted by a tool sandbox during invoke_llm streaming.
 
 ***
 
@@ -10836,7 +10867,7 @@ Result from agent execution when the agent is suspended.
 Contains the suspend payload directly (framework-agnostic) rather than
 wrapping framework-specific Interrupt objects. Any framework-specific
 state needed to resume (LangGraph checkpoint id, ADK function-call
-correlation, etc.) is carried opaquely in `metadata` — the AER never
+correlation, etc.) is carried opaquely in `metadata` — the agent sandbox never
 inspects it; the framework adapter writes it on suspend and reads it back
 from `RequestContext.metadata` on resume.
 
@@ -11159,6 +11190,14 @@ const StreamingResultSchema: ZodObject<{
         mime_type?: ...;
         type: ...;
         url: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
+      }
+        | {
+      [x: ...]: ...;
+        type: ...;
       })[];
      id?: string;
      is_error?: boolean;
@@ -11394,7 +11433,7 @@ const ToolExecuteRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Request to execute a tool (AER → OE for approval).
+Request to execute a tool (agent sandbox → OE for approval).
 
 ***
 
@@ -11487,6 +11526,7 @@ const ToolPodExecuteRequestSchema: ZodObject<{
   }, $strip>>;
   custom_headers: ZodOptional<ZodRecord<ZodString, ZodString>>;
   execution_id: ZodString;
+  execution_token: ZodOptional<ZodNullable<ZodString>>;
   metadata: ZodDefault<ZodRecord<ZodString, ZodUnknown>>;
   oe_owner_url: ZodOptional<ZodNullable<ZodString>>;
   oe_url: ZodOptional<ZodString>;
@@ -11500,7 +11540,7 @@ const ToolPodExecuteRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Request to execute a tool in a Tool Pod.
+Request to execute a tool in a tool sandbox.
 
 ***
 
@@ -11535,7 +11575,7 @@ const ToolPodExecuteResponseSchema: ZodObject<{
 }, $strip>;
 ```
 
-Response from Tool Pod execution.
+Response from tool sandbox execution.
 
 ***
 
@@ -11574,7 +11614,7 @@ const ToolResultRequestSchema: ZodObject<{
 }, $strip>;
 ```
 
-Report tool execution result (AER → OE).
+Report tool execution result (agent sandbox → OE).
 
 ***
 
@@ -11922,8 +11962,8 @@ function attemptStartRequestFromExecute(
 | `request.custom_headers?` | `Record`\<`string`, `string`\> | `...` | Caller-provided custom headers. |
 | `request.durable_ack_enabled` | `boolean` | `...` | True when the OE acknowledges a stream-chunk POST only after the chunk is durably persisted: the runner may batch chunks per POST and must retry unacknowledged chunks in order until the turn ends. False keeps one chunk per POST and today's retry semantics. |
 | `request.execution_id` | `string` | `...` | Unique execution identifier. |
-| `request.execution_token?` | `string` \| `null` | `...` | Per-turn Orchestration Engine credential. The runner presents it on its callbacks to that engine and nowhere else. Absent from an engine that mints none. The AER deletes it from the parsed request as soon as it has read it, because the request is copied into logs and onward calls. |
-| `request.message?` | `string` | `...` | User message. Defaults to empty. Promotion of `payload.message` into an empty top-level message happens in the AER (`resolveInvocationParams`), NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it out of the model lets the AER reject a message supplied in both places as a clean 400 instead of a 422 that would echo the payload into logs. |
+| `request.execution_token?` | `string` \| `null` | `...` | Per-turn Orchestration Engine credential. The runner presents it on its callbacks to that engine and nowhere else. Absent from an engine that mints none. The agent sandbox deletes it from the parsed request as soon as it has read it, because the request is copied into logs and onward calls. |
+| `request.message?` | `string` | `...` | User message. Defaults to empty. Promotion of `payload.message` into an empty top-level message happens in the agent sandbox (`resolveInvocationParams`), NOT at the model level — mirrors Python's `ExecuteRequest`. Keeping it out of the model lets the agent sandbox reject a message supplied in both places as a clean 400 instead of a 422 that would echo the payload into logs. |
 | `request.metadata?` | `Record`\<`string`, `unknown`\> | `...` | Opaque framework-owned state passed through to the selected adapter. |
 | `request.org_id?` | `string` | `...` | Organization ID for multi-tenant isolation. |
 | `request.payload?` | `Record`\<`string`, `unknown`\> | `...` | Opaque caller-provided input forwarded unchanged on every dispatch; `payload.message` fills the top-level message when it is empty. |
@@ -11935,7 +11975,7 @@ function attemptStartRequestFromExecute(
 | `request.resume?` | `boolean` | `...` | Whether this is a resume after SUSPEND. |
 | `request.resume_data?` | `Record`\<`string`, `unknown`\> | `...` | Structured data to inject on resume. |
 | `request.resume_from_step?` | `number` | `...` | Step to resume from. |
-| `request.session_id?` | `string` | `...` | Session ID; the AER adapter uses this as the LangGraph thread_id. |
+| `request.session_id?` | `string` | `...` | Session ID; the agent sandbox adapter uses this as the LangGraph thread_id. |
 | `request.stream_generation?` | `number` | `...` | Generation this dispatch opened for the stream journal. The runner stamps it on every chunk and keys the journal by it, so a resume leg carries a higher generation and addresses a separate body. 0/absent disables journaling even when `stream_journal_enabled` is set. |
 | `request.stream_journal_enabled?` | `boolean` | `...` | True when the turn's chunks are recorded in the runner's own stream journal, which — not live delivery — is the durable copy: live delivery becomes best effort, so a full queue or an exhausted retry budget drops chunks instead of blocking producers, and settlement does not wait for delivery to drain. Takes precedence over `durable_ack_enabled` when both are set. Absent/false leaves the chunk path untouched. |
 | `request.suspend_generation?` | `number` | `...` | Suspension generation expected by this dispatch. |
@@ -12184,6 +12224,35 @@ back to `config.on_fail`). Mirrors `GuardrailRuntimePolicy.check_decision`.
 
 ***
 
+<a id="api-checkmcplock"></a>
+
+### checkMcpLock()
+
+```ts
+function checkMcpLock(config, lock): void;
+```
+
+Throw `McpLockError` unless `lock` agrees with `agent.yaml`.
+
+Every server with no `url` needs a lock entry; every lock entry needs a
+configured server, the same `url` when one is configured, and exactly the
+server's `allowed_tools` when those are set. Runtimes run it before binding
+tools and the Tool Pod at startup, so both refuse the same lock.
+
+#### Parameters
+
+| Parameter | Type |
+| :------ | :------ |
+| `config` | \{ `servers`: `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\>; \} |
+| `config.servers` | `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\> |
+| `lock` | [`McpLock`](#api-mcplock) \| `null` |
+
+#### Returns
+
+`void`
+
+***
+
 <a id="api-childoperationboundaryscope"></a>
 
 ### childOperationBoundaryScope()
@@ -12237,7 +12306,7 @@ function closeSessionFinish(): void;
 
 Close the current execution's session-finish latch.
 
-Called from the AER's `finally` once the execute frame ends (covers
+Called from the agent sandbox's `finally` once the execute frame ends (covers
 success, error, policy-denied, and suspend paths alike). After this,
 requestSessionFinish() reports "unavailable" instead of promising a
 release nothing will act on — e.g. a setTimeout or floating promise
@@ -12641,7 +12710,7 @@ Mark the dynamic extent of the user's @app.entrypoint call.
 
 **Framework-internal — user agent code must never call this.** Users only
 declare an entrypoint (`app.entrypoint(fn)`); the framework SDK wraps its
-own evaluation of that function (during AER graph construction and
+own evaluation of that function (during agent sandbox graph construction and
 during Tool preparation, retried after failure) in this helper so
 that `registerLlm()` can reject `app.llm()` calls made outside the
 entrypoint. Tests that call `app.llm()`/`registerLlm()` directly (bypassing
@@ -12765,7 +12834,7 @@ new fields were added still deserialize safely.
 
 | Name | Type | Default value | Description |
 | :------ | :------ | :------ | :------ |
-| `aer_url?` | `string` | - | AER HTTP endpoint for this agent; overrides default AER_URL. |
+| `aer_url?` | `string` | - | The agent sandbox HTTP endpoint for this agent; overrides default AER_URL. |
 | `created_at` | `Date` | - | - |
 | `error?` | `string` | - | Error message. |
 | `id` | `string` | - | Unique execution identifier. |
@@ -12839,7 +12908,7 @@ Convert an Execution to a MongoDB persistence document.
 | Parameter | Type | Description |
 | :------ | :------ | :------ |
 | `exec` | \{ `aer_url?`: `string`; `created_at`: `Date`; `error?`: `string`; `id`: `string`; `message`: `string`; `org_id?`: `string`; `project_id?`: `string`; `result?`: `unknown`; `session_id?`: `string`; `status`: \| `"error"` \| `"pending"` \| `"running"` \| `"suspended"` \| `"resuming"` \| `"completed"` \| `"cancelled"`; `suspend_context?`: `Record`\<`string`, `unknown`\>; `suspend_reason?`: `string`; `tool_url?`: `string`; `updated_at`: `Date`; `user_id?`: `string`; `workspace_id?`: `string`; \} | - |
-| `exec.aer_url?` | `string` | AER HTTP endpoint for this agent; overrides default AER_URL. |
+| `exec.aer_url?` | `string` | The agent sandbox HTTP endpoint for this agent; overrides default AER_URL. |
 | `exec.created_at?` | `Date` | - |
 | `exec.error?` | `string` | Error message. |
 | `exec.id?` | `string` | Unique execution identifier. |
@@ -12873,7 +12942,7 @@ function explicitFeatures(features): Record<string, boolean>;
 
 Return only the flags explicitly present in `agent.yaml` (omit unset /
 `null` fields). Mirrors Python's `AgentFeatureConfig.explicit()` — used by
-the AER's capability advertise to send OE only the flags the author
+the agent sandbox's capability advertise to send OE only the flags the author
 actually set, before SDK-injected defaults (e.g. `owner_callback_fallback`)
 are layered on top.
 
@@ -12882,7 +12951,7 @@ are layered on top.
 | Parameter | Type | Description |
 | :------ | :------ | :------ |
 | `features` | \{ `deep_agent`: `boolean` \| `null`; `durable_workflow`: `boolean` \| `null`; `guardrails`: `boolean` \| `null`; `memory`: `boolean` \| `null`; `playground`: `boolean` \| `null`; `use_custom_parser`: `boolean` \| `null`; \} | - |
-| `features.deep_agent` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the Tool Pod's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their Tool Pod. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
+| `features.deep_agent` | `boolean` \| `null` | Whether the agent uses the deep-agent (deepagents) harness. Gates the tool sandbox's built-in filesystem + shell handler registration so tenants that don't run deep agents get no filesystem/shell surface on their tool sandbox. The key stays snake_case `deep_agent` because `agent.yaml` is a cross-language artifact shared with the Python runtime and platform. |
 | `features.durable_workflow` | `boolean` \| `null` | Opt-in for OE-owned durable workflow. Omitted or false means the agent stays on native checkpoints; only an explicit true opts in. When set, OE uses this flag with the advertised language to sticky-assign the session's workflow authority. |
 | `features.guardrails` | `boolean` \| `null` | Whether guardrails are enforced for this agent at runtime. `null` (the default) means omitted, letting the runtime fall back to legacy behavior. |
 | `features.memory` | `boolean` \| `null` | - |
@@ -13940,7 +14009,7 @@ function getRequestedSuspend(): Record<string, unknown> | null;
 ```
 
 The suspend payload the current tool call requested via
-`suspendPayloadToJson`, or null if it did not. The Tool Pod reads this after
+`suspendPayloadToJson`, or null if it did not. The tool sandbox reads this after
 the tool returns to decide whether to report `status: "suspend"`.
 
 #### Returns
@@ -14113,6 +14182,30 @@ value looks like: only a review the proxy recorded a halt for counts.
 ```ts
 function hasNamedLlms(): boolean;
 ```
+
+#### Returns
+
+`boolean`
+
+***
+
+<a id="api-inagentsandbox"></a>
+
+### inAgentSandbox()
+
+```ts
+function inAgentSandbox(): boolean;
+```
+
+Whether this process runs in the agent sandbox.
+
+Model calls made through the SDK run in the tool sandbox, so an agent can
+give the provider key to the tool sandbox only. Code that builds an LLM
+client runs in both sandboxes; it can use this to skip its missing-key check
+here and keep that check everywhere else.
+
+Returns false when RUNNER_MODE is unset or unknown, as in a plain local run
+outside the runtime, so a missing key still fails there.
 
 #### Returns
 
@@ -15537,7 +15630,7 @@ function projectScopingRequired(): boolean;
 
 Whether an empty PROJECT_ID must fail closed (REQUIRE_PROJECT_SCOPED_DB).
 
-ECP stamps this flag on managed AER pods (where PROJECT_ID is always injected),
+ECP stamps this flag on managed agent sandboxes (where PROJECT_ID is always injected),
 so an empty PROJECT_ID there fails closed rather than silently writing to the
 unscoped store. Local CLI dev leaves the flag unset and uses the unscoped name.
 
@@ -15929,7 +16022,7 @@ function registerQueryPlugin(plugin): void;
 
 Register the framework adapter's `AERQueryPlugin`.
 
-Mirrors Python's `TenantRuntime.register_query_plugin`. The AER's
+Mirrors Python's `TenantRuntime.register_query_plugin`. The agent sandbox's
 `/query/sessions` routes return 501 until a plugin is registered.
 
 #### Parameters
@@ -16170,7 +16263,7 @@ function requestSessionFinish(): SessionFinishStatus;
 Record that the agent considers this session finished. Reads directly off
 `storage.getStore()` (not `current()`) so a call outside a run reports
 "unavailable" without ever touching the frozen `EMPTY_STORE` fallback.
-`wrapper` is null for Tool Pod contexts (see server/tool.ts) — only the AER
+`wrapper` is null for tool sandbox contexts (see server/tool.ts) — only the agent sandbox
 holds the finish latch, so those contexts must also report "unavailable"
 rather than a misleading success.
 
@@ -16271,26 +16364,33 @@ function resolveConfiguredMcpToolBinding(
    config,
    sdkToolName,
    mcpServerName,
-   mcpToolName
+   mcpToolName,
+   lock?
 ): MCPToolBinding | null;
 ```
 
 Map an SDK-visible tool name back to configured MCP call metadata.
 
-AER discovers remote MCP schemas at startup and exposes server-prefixed
-names such as `github__search_issues` to the LLM. Tool Pods skip
+The agent sandbox discovers remote MCP schemas at startup and exposes server-prefixed
+names such as `github__search_issues` to the LLM. Tool sandboxes skip
 `tools/list` startup discovery, so call-time execution resolves that SDK
-name against `agent.yaml` and calls the original MCP tool name.
+name against `agent.yaml` and `lock` (the Tool Pod's `mcp-tools.lock.json`)
+and calls the original MCP tool name.
+
+Returns `null` for a server `agent.yaml` does not configure. Throws
+`MCPConfigError` when the tool is outside `allowed_tools` (when set) or
+outside the server's recorded tools (when the lock has an entry for it).
 
 #### Parameters
 
-| Parameter | Type |
-| :------ | :------ |
-| `config` | \{ `servers`: `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\>; \} |
-| `config.servers` | `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\> |
-| `sdkToolName` | `string` |
-| `mcpServerName` | `string` |
-| `mcpToolName` | `string` |
+| Parameter | Type | Default value |
+| :------ | :------ | :------ |
+| `config` | \{ `servers`: `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\>; \} | `undefined` |
+| `config.servers` | `Record`\<`string`, \{ `allowed_tools`: `string`[] \| `null`; `auth`: \{ `client_id_env`: `string` \| `null`; `client_name`: `string` \| `null`; `client_secret_env`: `string` \| `null`; `redirect_uri`: `string` \| `null`; `scope`: `string` \| `null`; `token_env`: `string` \| `null`; `token_url`: `string` \| `null`; `type`: `"none"` \| `"bearer_env"` \| `"oauth"` \| `"client_credentials"`; \}; `headers`: `Record`\<`string`, `string`\>; `scopes`: `string`[]; `timeout_seconds`: `number`; `transport`: `"streamable_http"`; `url`: `string` \| `null`; \}\> | `...` |
+| `sdkToolName` | `string` | `undefined` |
+| `mcpServerName` | `string` | `undefined` |
+| `mcpToolName` | `string` | `undefined` |
+| `lock` | [`McpLock`](#api-mcplock) \| `null` | `null` |
 
 #### Returns
 
@@ -16609,7 +16709,7 @@ function resolveStoreDbName(client, base?): Promise<string>;
 Return the per-project-scoped store DB name, resolved once and cached.
 
 Applies the same resolution the OE uses ([resolveEffectiveDb](#api-resolveeffectivedb)) against
-the live cluster, so the AER/SDK writers converge on the same database the OE
+the live cluster, so the runner/SDK writers converge on the same database the OE
 reads. `base` defaults to [getStoreDbName](#api-getstoredbname). Explicit values are
 returned exactly and skip discovery.
 
@@ -16980,7 +17080,7 @@ equivalent of Python's `model_dump(by_alias=True)`:
  - `stop_sequences` → `stop` (Pydantic `serialization_alias="stop"`), and
  - each Message is dumped camel→snake via `serializeMessage`.
 
-Use this when sending to a Python consumer (OE / Tool Pod) that expects the
+Use this when sending to a Python consumer (OE / tool sandbox) that expects the
 snake_case wire fields.
 
 #### Parameters
@@ -16988,13 +17088,13 @@ snake_case wire fields.
 | Parameter | Type | Description |
 | :------ | :------ | :------ |
 | `args` | \{ `llm_id`: `string`; `messages`: [`Message`](#api-message)[]; `model`: `string`; `options?`: [`LLMInvocationOptions`](#api-llminvocationoptions); `stop_sequences?`: `string`[]; `stream`: `boolean`; `tool_choice?`: [`JsonValue`](#api-jsonvalue); `tools?`: [`LLMToolSchema`](#api-llmtoolschema)[]; \} | - |
-| `args.llm_id` | `string` | Stable identifier for the LLM instance registered via `app.llm({ llmId })`; the tool pod resolves this id against its named-LLM registry. Unnamed `app.llm()` calls register under the sentinel id `"__default__"`. Defaults to `"__default__"` for backward compatibility with callers that omit this field. |
+| `args.llm_id` | `string` | Stable identifier for the LLM instance registered via `app.llm({ llmId })`; the tool sandbox resolves this id against its named-LLM registry. Unnamed `app.llm()` calls register under the sentinel id `"__default__"`. Defaults to `"__default__"` for backward compatibility with callers that omit this field. |
 | `args.messages` | [`Message`](#api-message)[] | Conversation in sdk-core Message wire format. |
 | `args.model` | `string` | Model name (e.g. 'gpt-5.4-mini', 'gemini-3-flash-preview'). |
 | `args.options?` | [`LLMInvocationOptions`](#api-llminvocationoptions) | Explicit provider/model invocation options (e.g. max_tokens). |
 | `args.stop_sequences?` | `string`[] | Stop sequences forwarded to the underlying LLM provider. |
 | `args.stream` | `boolean` | Whether OE should approve and route a real streaming invoke_llm call. |
-| `args.tool_choice?` | [`JsonValue`](#api-jsonvalue) | Forced tool selection forwarded to the tool pod's bind_tools call (e.g. a function name from withStructuredOutput). LangChain translates the value against the bound tools. |
+| `args.tool_choice?` | [`JsonValue`](#api-jsonvalue) | Forced tool selection forwarded to the tool sandbox's bind_tools call (e.g. a function name from withStructuredOutput). LangChain translates the value against the bound tools. |
 | `args.tools?` | [`LLMToolSchema`](#api-llmtoolschema)[] | Serialized tool schemas for bind_tools. |
 
 #### Returns
@@ -17137,7 +17237,7 @@ a sandbox protocol may read as "no timeout": this backend never runs a
 command unbounded.
 
 Threat model: `shell: true` is intentional — agents need pipes, redirects,
-globs. The sandbox is the Tool Pod itself.
+globs. The sandbox is the tool sandbox itself.
 
 Per-session isolation gap: unlike the filesystem handlers (which enforce the
 workspace boundary via `resolvePath()` + `isWithinWorkspace()` realpath
@@ -17276,7 +17376,7 @@ function suspendPayloadToJson(payload): string;
 Serialize a SuspendPayload to the suspend wire marker, and record an
 out-of-band suspend request on the current execution frame.
 
-The Tool Pod honors suspend from that recorded signal — set only here, in
+The tool sandbox honors suspend from that recorded signal — set only here, in
 the tool author's own code — not by sniffing tool-result content, so
 untrusted data a tool relays can no longer forge a HITL suspend. The marker
 string is still returned unchanged for wire/replay compatibility.
@@ -17584,7 +17684,7 @@ function withConnectorEnvironment<T>(env, fn): T;
 
 Bind the tenant environment captured for one connector invocation.
 
-The Tool Pod may run concurrent calls whose metadata secrets differ. Keep
+The tool sandbox may run concurrent calls whose metadata secrets differ. Keep
 the captured environment request-local instead of reading the live process
 environment when the executor eventually builds the request.
 
@@ -17619,8 +17719,8 @@ Combine a per-call `AbortSignal` (e.g. a request/read timeout) with the
 current execution's abort signal, if one is set. The returned signal aborts
 when *either* fires, so an execution-wide timeout cancels the in-flight OE/LLM
 fetch instead of leaving it to run until its own deadline. Returns
-`callSignal` unchanged when there is no execution signal (e.g. a Tool Pod
-call outside an AER execution). Mirrors the effect of Python's
+`callSignal` unchanged when there is no execution signal (e.g. a tool sandbox
+call outside an agent sandbox execution). Mirrors the effect of Python's
 `asyncio.wait_for` cancelling in-flight I/O on timeout.
 
 #### Parameters

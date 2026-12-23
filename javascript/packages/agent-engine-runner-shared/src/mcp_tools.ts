@@ -21,6 +21,7 @@ import type {
   RuntimeMCPConfig,
   RuntimeMCPServerConfig,
 } from "./agent_config.js";
+import type { McpLock } from "./mcp_lock.js";
 import { toolsFromPayload } from "./mcp_tool_pages.js";
 
 const UNSAFE_TOOL_NAME_CHARS_RE = /[^a-zA-Z0-9_]/g;
@@ -277,16 +278,22 @@ export async function discoverMcpTools(
 /**
  * Map an SDK-visible tool name back to configured MCP call metadata.
  *
- * AER discovers remote MCP schemas at startup and exposes server-prefixed
- * names such as `github__search_issues` to the LLM. Tool Pods skip
+ * The agent sandbox discovers remote MCP schemas at startup and exposes server-prefixed
+ * names such as `github__search_issues` to the LLM. Tool sandboxes skip
  * `tools/list` startup discovery, so call-time execution resolves that SDK
- * name against `agent.yaml` and calls the original MCP tool name.
+ * name against `agent.yaml` and `lock` (the Tool Pod's `mcp-tools.lock.json`)
+ * and calls the original MCP tool name.
+ *
+ * Returns `null` for a server `agent.yaml` does not configure. Throws
+ * `MCPConfigError` when the tool is outside `allowed_tools` (when set) or
+ * outside the server's recorded tools (when the lock has an entry for it).
  */
 export function resolveConfiguredMcpToolBinding(
   config: RuntimeMCPConfig,
   sdkToolName: string,
   mcpServerName: string,
   mcpToolName: string,
+  lock: McpLock | null = null,
 ): MCPToolBinding | null {
   const serverConfig = config.servers[mcpServerName];
   if (serverConfig === undefined) return null;
@@ -304,6 +311,17 @@ export function resolveConfiguredMcpToolBinding(
   ) {
     throw new MCPConfigError(
       `mcp server '${mcpServerName}' tool '${mcpToolName}' is not in allowed_tools`,
+    );
+  }
+
+  const entry = lock?.servers.get(mcpServerName);
+  if (
+    entry !== undefined &&
+    !entry.tools.some((tool) => tool.name === mcpToolName)
+  ) {
+    throw new MCPConfigError(
+      `mcp server '${mcpServerName}' tool '${mcpToolName}' is not among the tools ` +
+        "recorded in mcp-tools.lock.json",
     );
   }
 

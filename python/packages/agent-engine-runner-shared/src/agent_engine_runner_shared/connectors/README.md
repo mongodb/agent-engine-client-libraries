@@ -4,7 +4,7 @@ The Python and TypeScript Runner SDKs share this connector contract. The Python
 implementation covers definition loading, synchronous HTTP execution, and opt-in
 registration; the TypeScript implementation mirrors the same materialization,
 registration, and execution contract. It is not exposed through the CLI. Connector
-tools use the existing AER → OE → Tool Pod execution path.
+tools use the existing agent sandbox → OE → tool sandbox execution path.
 
 Runtime integration follows the platform's config → discover → register flow: each
 process derives its own view from the same manifest. Resolution in
@@ -53,8 +53,8 @@ auth:
 `provider` names an OAuth app configured for the project, independent
 of the resource API's base URL. The scopes apply to every exposed operation in
 this connector. Registration carries this policy outside the model's argument
-schema. The Orchestration Engine resolves a credential and passes it to the Tool
-Pod for that invocation. The app's grant decides whose: an authorization code app
+schema. The Orchestration Engine resolves a credential and passes it to the tool
+sandbox for that invocation. The app's grant decides whose: an authorization code app
 gives the saved application user's token, and a client credentials app gives the
 project's shared token with no user and no consent. A missing or invalid token
 stops the HTTP call; OAuth never falls back to a tenant environment secret.
@@ -62,18 +62,18 @@ Existing static auth modes continue to use their configured environment bindings
 Catalog regeneration preserves the authored OAuth binding and records only
 secret-free Bearer presentation in the catalog.
 
-AER loads the materialized schemas as ordinary remote tools. Tool Pod startup
+The agent sandbox loads the materialized schemas as ordinary remote tools. Tool sandbox startup
 materializes the same view and owns one `ConnectorExecutor` per connector.
 
 `load_tool_defs(path)` reads a local compiled YAML artifact into `ToolDefinitions`.
 `tool_schemas()` returns detached name, description and `inputSchema` dictionaries.
 `write(path)` serializes the compiled data.
 
-Own one `ConnectorExecutor(definitions)` per connector in a Tool Pod process. Call
+Own one `ConnectorExecutor(definitions)` per connector in a tool sandbox process. Call
 `execute(tool_name, arguments, env=tenant_secrets)` after authorization; the environment
 mapping is request-local and defaults to the tenant-owned process environment for
 static auth. OAuth additionally requires `authorization=ToolAuthorization(...)`;
-the Tool Pod supplies it from request context and the executor never retains it. Close
+the tool sandbox supplies it from request context and the executor never retains it. Close
 the executor at shutdown after in-flight calls finish, or use it as a context manager.
 
 The compiled format is the stable `source`, `auth`, `tools`, `params` and

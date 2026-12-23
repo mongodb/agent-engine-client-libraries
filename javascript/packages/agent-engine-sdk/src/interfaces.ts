@@ -41,7 +41,7 @@ export interface BaseAgent {
   /**
    * Checkpoint the cancelled turn so session history can serve it.
    *
-   * The AER calls this from the drain teardown of an execution-cancelled run.
+   * The agent sandbox calls this from the drain teardown of an execution-cancelled run.
    * Optional: only framework adapters backed by a checkpoint store
    * (LangGraph) implement it; others omit it and the call is skipped.
    * Resolves with the committed checkpoint's coordinate — reported to OE so
@@ -57,7 +57,7 @@ export interface BaseAgent {
 /**
  * Framework-neutral LLM protocol.
  *
- * Used at runtime by the ToolPod. In Python, this protocol exposes both `invoke`
+ * Used at runtime by the tool sandbox. In Python, this protocol exposes both `invoke`
  * (sync) and `ainvoke` (async) since Python supports both call styles. JS has no
  * sync HTTP, so this interface has a single async `invoke` plus `stream`.
  */
@@ -75,7 +75,7 @@ export interface BaseLLM {
 /**
  * Framework-neutral callback for observability during agent execution.
  *
- * Replaces LangChain's `BaseCallbackHandler`. The AER injects an
+ * Replaces LangChain's `BaseCallbackHandler`. The agent sandbox injects an
  * implementation that forwards node events to the OE for logging.
  * Framework adapters (e.g. sdk-langgraph) bridge from the framework's
  * native callback system to this interface.

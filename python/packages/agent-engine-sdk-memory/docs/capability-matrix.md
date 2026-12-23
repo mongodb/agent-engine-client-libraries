@@ -77,9 +77,9 @@ fields: the platform stamps org, project, and user server-side, so the operation
 that stamping exists — project-scoped Gateway routes, or an execution-scoped runtime (app-bound, or
 a flat-OE call inside an execution context). A flat-OE call without execution context, or a direct
 memory-server connection, cannot stamp identity and fails server-side. Client-side validation is
-syntax-only (built-in type names rejected, tag-syntax checks); the declared tag schema is enforced
-by the platform. A platform that does not serve the custom-type routes (bare 404/405) or has the
-feature flag off raises `MemoryNotSupportedError`; the server's structured unknown-type 404 raises
+syntax-only (built-in type names rejected, metadata-syntax checks); the declared metadata keys are
+enforced by the platform. A platform that does not serve the custom-type routes (bare 404/405), has
+the feature flag off, or predates the `metadata` request fields raises `MemoryNotSupportedError`; the server's structured unknown-type 404 raises
 `MemoryBadRequestError`.
 
 The contextvars identity is the per-call default for app-bound reads, but only when the read does

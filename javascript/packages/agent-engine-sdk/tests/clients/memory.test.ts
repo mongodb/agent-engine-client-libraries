@@ -1838,6 +1838,7 @@ describe("createCustom", () => {
       mockJsonResponse({
         id: "m1",
         type: "tickets",
+        metadata: { queue: "billing", priority: 3 },
         tags: { queue: "billing", priority: 3 },
         has_embedding: true,
       }),
@@ -1847,7 +1848,7 @@ describe("createCustom", () => {
     const result = await client.createCustom({
       memoryType: "tickets",
       content: "c",
-      tags: { queue: "billing", priority: 3 },
+      metadata: { queue: "billing", priority: 3 },
       contextualMetadata: { k: "v" },
     });
 
@@ -1857,10 +1858,72 @@ describe("createCustom", () => {
     const body = getCallBody(fetchMock.mock.calls[0]);
     expect(body).toEqual({
       content: "c",
-      tags: { queue: "billing", priority: 3 },
+      metadata: { queue: "billing", priority: 3 },
       contextual_metadata: { k: "v" },
     });
-    expect(result.tags.priority).toBe(3);
+    expect(result.metadata.priority).toBe(3);
+    expect(result.tags).toEqual(result.metadata);
+  });
+
+  it("reads metadata from a response that has tags only", async () => {
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        id: "m1",
+        type: "tickets",
+        tags: { queue: "billing" },
+        has_embedding: true,
+      }),
+    );
+
+    const client = new MemoryClient("http://localhost:8081");
+    const result = await client.createCustom({
+      memoryType: "tickets",
+      content: "c",
+    });
+
+    expect(result.metadata).toEqual({ queue: "billing" });
+  });
+
+  it("sends the deprecated tags parameter unchanged and warns", async () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        id: "m1",
+        type: "tickets",
+        tags: {},
+        has_embedding: true,
+      }),
+    );
+
+    const client = new MemoryClient("http://localhost:8081");
+    await client.createCustom({
+      memoryType: "tickets",
+      content: "c",
+      tags: { queue: "billing" },
+    });
+
+    expect(getCallBody(fetchMock.mock.calls[0])).toEqual({
+      content: "c",
+      tags: { queue: "billing" },
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("use metadata"), {
+      type: "DeprecationWarning",
+      code: "AE_MEMORY_TAGS_DEPRECATED",
+    });
+    warn.mockRestore();
+  });
+
+  it("rejects metadata together with the deprecated tags", async () => {
+    const client = new MemoryClient("http://localhost:8081");
+    await expect(
+      client.createCustom({
+        memoryType: "tickets",
+        content: "c",
+        metadata: { a: "x" },
+        tags: { a: "x" },
+      }),
+    ).rejects.toThrow("not both");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("omits absent optional fields", async () => {
@@ -1899,7 +1962,7 @@ describe("createCustom", () => {
 });
 
 describe("retrieveCustom", () => {
-  it("POSTs query/tags/top_k to /types/{name}/retrieve", async () => {
+  it("POSTs query/metadata_filter/top_k to /types/{name}/retrieve", async () => {
     fetchMock.mockResolvedValueOnce(
       mockJsonResponse({ results: [], count: 0 }),
     );
@@ -1908,7 +1971,7 @@ describe("retrieveCustom", () => {
     await client.retrieveCustom({
       memoryType: "tickets",
       query: "q",
-      tags: { open: true },
+      metadataFilter: { "metadata.open": true },
       topK: 5,
     });
 
@@ -1918,7 +1981,49 @@ describe("retrieveCustom", () => {
       "http://localhost:8081/api/v1/memory/types/tickets/retrieve",
     );
     const body = getCallBody(fetchMock.mock.calls[0]);
-    expect(body).toEqual({ query: "q", tags: { open: true }, top_k: 5 });
+    expect(body).toEqual({
+      query: "q",
+      metadata_filter: { "metadata.open": true },
+      top_k: 5,
+    });
+  });
+
+  it("sends a deprecated tags filter unchanged, so the platform still refuses an empty group", async () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ results: [], count: 0 }),
+    );
+
+    const client = new MemoryClient("http://localhost:8081");
+    await client.retrieveCustom({
+      memoryType: "tickets",
+      query: "q",
+      tags: { open: true, profile: {} },
+    });
+
+    expect(getCallBody(fetchMock.mock.calls[0])).toEqual({
+      query: "q",
+      tags: { open: true, profile: {} },
+      top_k: 10,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("use metadataFilter"),
+      { type: "DeprecationWarning", code: "AE_MEMORY_TAGS_DEPRECATED" },
+    );
+    warn.mockRestore();
+  });
+
+  it("rejects metadataFilter together with the deprecated tags", async () => {
+    const client = new MemoryClient("http://localhost:8081");
+    await expect(
+      client.retrieveCustom({
+        memoryType: "tickets",
+        query: "q",
+        metadataFilter: { "metadata.a": "x" },
+        tags: { a: "x" },
+      }),
+    ).rejects.toThrow("not both");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("defaults top_k to 10", async () => {
